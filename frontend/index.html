@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>gitXplain — Understand your repository</title>
+    <link rel="icon" href="assets/favicon.ico" sizes="any">
+    <link rel="stylesheet" href="css/tokens.css">
+    <link rel="stylesheet" href="css/landing.css">
+    <script type="module" src="js/main.js"></script>
+  </head>
+  <body class="app">
+    <a class="skip-link" href="#repository-form">Skip to repository search</a>
+
+    <header class="site-header">
+      <button
+        class="menu-button"
+        type="button"
+        aria-label="Open menu"
+        aria-expanded="false"
+        aria-controls="site-menu"
+      >
+        <span class="menu-button__line"></span>
+        <span class="menu-button__line"></span>
+        <span class="menu-button__line"></span>
+      </button>
+    </header>
+
+    <nav class="menu-panel" id="site-menu" aria-label="Main menu" hidden>
+      <div class="menu-panel__content">
+        <button class="menu-panel__close" type="button" aria-label="Close menu">×</button>
+        <p class="menu-panel__eyebrow">gitXplain</p>
+        <a class="menu-panel__link" href="./">Home</a>
+        <p class="menu-panel__note">Understand a repository, one commit at a time.</p>
+      </div>
+    </nav>
+
+    <main class="landing">
+      <section class="landing__hero" aria-labelledby="brand-name">
+        <div class="brand" aria-label="gitXplain">
+          <h1 class="brand__name" id="brand-name">
+            <img class="brand__logo" src="assets/main_logo_transparent.png" alt="gitXplain">
+          </h1>
+        </div>
+
+        <form class="repository-form" id="repository-form" novalidate>
+          <label class="visually-hidden" for="repository-url">GitHub repository URL</label>
+          <input
+            class="repository-form__input"
+            id="repository-url"
+            name="repository"
+            type="url"
+            autocomplete="url"
+            placeholder="Enter a github repository link to explain..."
+            aria-describedby="form-message"
+            required
+          >
+          <button class="repository-form__submit" type="submit" aria-label="Explain repository">
+            <svg class="repository-form__arrow" viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M7 4 25 16 7 28l5-12z"></path>
+            </svg>
+          </button>
+        </form>
+        <p class="landing__message" id="form-message" role="status" aria-live="polite"></p>
+      </section>
+    </main>
+
+    <main class="dashboard" id="dashboard" hidden>
+      <section class="dashboard__left" aria-label="Repository visualization">
+        <article class="visual-card visual-card--timeline">
+          <div class="zoom-tools" aria-label="Timeline zoom controls">
+            <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+            <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+            <button type="button" data-zoom="reset" aria-label="Reset zoom">↗</button>
+          </div>
+          <svg class="timeline" viewBox="0 0 800 220" role="img" aria-label="Commit timeline">
+            <line x1="70" y1="110" x2="730" y2="110"></line>
+            <circle cx="70" cy="110" r="20"></circle>
+            <circle cx="730" cy="110" r="20"></circle>
+            <path d="M210 110V66H430V110M650 110V66H530" class="branch-line"></path>
+            <circle cx="210" cy="110" r="20" class="commit"></circle>
+            <circle cx="430" cy="110" r="20" class="commit"></circle>
+            <circle cx="650" cy="110" r="20" class="commit"></circle>
+          </svg>
+        </article>
+
+        <article class="visual-card visual-card--graph" id="network-card">
+          <div class="zoom-tools" aria-label="Graph zoom controls">
+            <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+            <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+            <button type="button" data-zoom="reset" aria-label="Reset zoom">↗</button>
+          </div>
+          <svg class="network" viewBox="0 0 900 270" role="img" aria-label="Repository file network">
+            <g class="network__links">
+              <line x1="350" y1="135" x2="115" y2="95"></line>
+              <line x1="350" y1="135" x2="170" y2="220"></line>
+              <line x1="350" y1="135" x2="720" y2="210"></line>
+              <line x1="350" y1="135" x2="610" y2="60"></line>
+            </g>
+            <g class="network__nodes">
+              <circle cx="350" cy="135" r="58" class="node node--main"></circle>
+              <text x="350" y="142" class="node__label">main.py</text>
+              <circle cx="115" cy="95" r="38" class="node node--light"></circle>
+              <text x="115" y="101" class="node__label node__label--small">lib.py</text>
+              <circle cx="170" cy="220" r="28" class="node node--dark"></circle>
+              <text x="170" y="225" class="node__label node__label--small">utils</text>
+              <circle cx="720" cy="210" r="28" class="node node--dark"></circle>
+              <text x="720" y="215" class="node__label node__label--small">api.js</text>
+              <circle cx="610" cy="60" r="34" class="node"></circle>
+              <text x="610" y="66" class="node__label node__label--small">main.js</text>
+            </g>
+          </svg>
+        </article>
+      </section>
+
+      <aside class="chat" aria-label="Repository chat">
+        <div class="chat__messages" id="chat-messages" aria-live="polite">
+          <div class="chat__bubble chat__bubble--ai">
+            <span class="brand__chat-mark" aria-hidden="true">⌘</span>
+            <p>How can I help with today?</p>
+          </div>
+        </div>
+        <div class="chat__bottom">
+          <form class="chat__prompt" id="chat-form">
+            <label class="visually-hidden" for="chat-input">Ask GitXplain</label>
+            <input id="chat-input" type="text" placeholder="Chat with GitXplain AI" autocomplete="off">
+            <button type="submit" aria-label="Send message">▲</button>
+          </form>
+          <button class="chat__repo" id="chat-repository" type="button">
+            <span aria-hidden="true">●</span>
+            <span id="repository-name">github.com/BMCHACKS/Cool_App</span>
+          </button>
+        </div>
+      </aside>
+
+      <button class="dashboard__repo" id="dashboard-repository" type="button">
+        <span>Repository:</span>
+        <strong id="dashboard-repository-name">github.com/BMCHACKS/Cool_App</strong>
+      </button>
+    </main>
+
+    <main class="detail-view" id="detail-view" hidden>
+      <article class="detail-view__card">
+        <div class="zoom-tools zoom-tools--detail" aria-label="Commit timeline zoom controls">
+          <button type="button" data-detail-zoom="in" aria-label="Zoom in">⊕</button>
+          <button type="button" data-detail-zoom="out" aria-label="Zoom out">⊖</button>
+          <button type="button" data-detail-zoom="expand" aria-label="Fit timeline">⌜ ⌟</button>
+          <button type="button" data-detail-zoom="reset" aria-label="Reset view">⌞ ⌝</button>
+        </div>
+        <svg class="detail-timeline" id="detail-timeline" viewBox="0 0 1200 260" role="img" aria-label="Expanded commit timeline">
+          <line x1="80" y1="130" x2="1120" y2="130"></line>
+          <circle cx="80" cy="130" r="34"></circle>
+          <circle cx="1120" cy="130" r="34"></circle>
+          <circle cx="390" cy="130" r="34" class="commit"></circle>
+          <circle cx="720" cy="130" r="34" class="commit"></circle>
+          <circle cx="985" cy="130" r="34" class="commit"></circle>
+          <path d="M390 130V64H720V130M720 130V64H985V130" class="branch-line"></path>
+        </svg>
+      </article>
+      <button class="detail-view__back" id="detail-back" type="button">Back to overview</button>
+    </main>
+  </body>
+</html>

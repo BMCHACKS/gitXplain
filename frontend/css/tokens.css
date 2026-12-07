@@ -1,0 +1,53 @@
+:root {
+  color-scheme: light;
+
+  --color-paper: #fbfafa;
+  --color-ink: #30251d;
+  --color-orange: #fa4b2b;
+  --color-orange-deep: #f04a2b;
+  --color-orange-wash: #f8b5a7;
+  --color-grid: #f1eeee;
+  --color-muted: #8d8988;
+  --color-white: #ffffff;
+  --color-overlay: rgb(48 37 29 / 56%);
+  --color-focus: #71341f;
+  --color-form-surface: rgb(255 255 255 / 54%);
+
+  --font-body: "DM Sans", "Segoe UI", Arial, sans-serif;
+  --font-brand: Georgia, "Times New Roman", serif;
+  --font-size-small: 0.875rem;
+  --font-size-body: 1rem;
+  --font-size-input: clamp(1rem, 1.7vw, 1.75rem);
+  --font-size-logo: clamp(3.75rem, 8.5vw, 10rem);
+  --font-size-menu: 1.5rem;
+  --font-size-logo-mobile: clamp(2.75rem, 11vw, 4.5rem);
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  --radius-pill: 999px;
+  --radius-panel: 1.25rem;
+  --radius-mark: 12%;
+  --border-width: 1px;
+  --form-border-width: 2px;
+  --menu-line-thickness: 4px;
+  --focus-width: 3px;
+  --grid-step: 100px;
+  --grid-step-mobile: 4rem;
+  --brand-mark-size: clamp(4.5rem, 9vw, 10.75rem);
+  --form-height: clamp(4.25rem, 5vw, 5.5rem);
+  --form-height-mobile: 4rem;
+  --menu-button-size: 5.5rem;
+  --menu-button-size-mobile: 3.75rem;
+  --menu-content-width: 24rem;
+  --menu-content-height: 16rem;
+  --submit-size-mobile: 3rem;
+  --content-width: 60rem;
+  --panel-shadow: 0 1rem 3rem rgb(48 37 29 / 16%);
+}
