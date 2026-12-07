@@ -7,6 +7,7 @@ import path from "node:path";
 import { createDatabase } from "../src/db/database.js";
 import { cloneRepository } from "../src/git/clone.js";
 import { indexRepository } from "../src/git/index-repository.js";
+import { analyzeModules } from "../src/git/modules.js";
 
 function git(directory, args) {
   return execFileSync("git", args, {
@@ -134,6 +135,84 @@ test("indexes Git parents and default-branch module import evidence", async () =
     assert.ok(evidence.includes("src/api/Api.java"));
   } finally {
     database.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("indexes workspace package imports and manifest dependencies from a bare clone", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "gitxplain-workspaces-"));
+  const source = path.join(directory, "source");
+  const repositoryPath = path.join(directory, "repo.git");
+  const configPath = path.join(directory, "git-config");
+  try {
+    await mkdir(source, { recursive: true });
+    await writeFile(configPath, "");
+    git(source, ["init", "-b", "main"]);
+    git(source, ["config", "user.name", "GitXplain Test"]);
+    git(source, ["config", "user.email", "test@example.com"]);
+
+    await writeSource(source, "packages/app/package.json", JSON.stringify({
+      name: "@sample/app",
+      dependencies: { "@sample/shared": "*" },
+      devDependencies: { "@sample/tools": "*" },
+      peerDependencies: { plugin: "*" },
+    }));
+    await writeSource(source, "packages/app/src/index.ts", [
+      'import { shared } from "@sample/shared/feature";',
+      'import { engine } from "../../engine/src/engine.js";',
+      'import ui from "../../ui/src/index.js";',
+      'import folder from "../../folder/src/entry.js";',
+      'import page from "../../page/src/home.js";',
+      'import plugin from "plugin";',
+      'import own from "@sample/app/private";',
+      'import React from "react";',
+      "",
+    ].join("\n"));
+    await writeSource(source, "packages/shared/package.json", JSON.stringify({
+      name: "@sample/shared",
+    }));
+    await writeSource(source, "packages/shared/src/feature.ts", "export const shared = true;\n");
+    await writeSource(source, "packages/tools/package.json", JSON.stringify({
+      name: "@sample/tools",
+    }));
+    await writeSource(source, "packages/tools/src/index.ts", "export const tool = true;\n");
+    await writeSource(source, "packages/plugin/src/index.ts", "export const plugin = true;\n");
+    await writeSource(source, "packages/engine/src/engine.ts", "export const engine = true;\n");
+    await writeSource(source, "packages/ui/src/index.tsx", "export const ui = true;\n");
+    await writeSource(source, "packages/folder/src/entry/index.ts", "export const folder = true;\n");
+    await writeSource(source, "packages/page/src/home/index.tsx", "export const page = true;\n");
+    git(source, ["add", "."]);
+    git(source, ["commit", "-m", "add workspace packages"]);
+    execFileSync("git", ["clone", "--bare", source, repositoryPath], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const result = await analyzeModules(repositoryPath, "main", configPath);
+    assert.equal(result.modules.length, 8);
+    assert.deepEqual(result.edges
+      .map(({ source: from, target }) => [from, target])
+      .sort(([leftSource, leftTarget], [rightSource, rightTarget]) =>
+        `${leftSource}:${leftTarget}`.localeCompare(`${rightSource}:${rightTarget}`)), [
+      ["app", "engine"],
+      ["app", "folder"],
+      ["app", "page"],
+      ["app", "plugin"],
+      ["app", "shared"],
+      ["app", "tools"],
+      ["app", "ui"],
+    ]);
+
+    const appToShared = result.edges.find(({ source, target }) =>
+      source === "app" && target === "shared",
+    );
+    assert.deepEqual(appToShared.viaFiles, [
+      "packages/app/package.json",
+      "packages/app/src/index.ts",
+    ]);
+    assert.ok(result.edges.find(({ source, target }) => source === "app" && target === "plugin")
+      .viaFiles.includes("packages/app/package.json"));
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

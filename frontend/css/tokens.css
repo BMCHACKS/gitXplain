@@ -12,6 +12,18 @@
   --color-overlay: rgb(48 37 29 / 56%);
   --color-focus: #71341f;
   --color-form-surface: rgb(255 255 255 / 54%);
+  --color-results-gradient-center: #f5957aff;
+  --color-results-gradient-edge: #f34f29ff;
+  --color-branch-1: #d65b45;
+  --color-branch-2: #4f79a1;
+  --color-branch-3: #6f8d5d;
+  --color-branch-4: #8b6c9d;
+  --color-branch-5: #b88738;
+  --color-branch-6: #4d8986;
+  --color-branch-7: #b65f73;
+  --color-branch-8: #6f82b2;
+  --color-branch-9: #737e88;
+  --color-branch-10: #a56f4c;
 
   --font-body: "DM Sans", "Segoe UI", Arial, sans-serif;
   --font-brand: Georgia, "Times New Roman", serif;
@@ -58,4 +70,5 @@
   --dashboard-brand-width: clamp(7rem, 8.3333vw, 10rem);
   --graph-tools-width: clamp(8.5rem, 9.4487vw, 11.3384rem);
   --graph-tools-height: clamp(2rem, 3.8972vh, 2.6306rem);
+  --commit-lane-gap: 220px;
 }

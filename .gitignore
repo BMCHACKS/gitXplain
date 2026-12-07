@@ -8,6 +8,10 @@ node_modules/
 dist/
 coverage/
 data/
+RASathon-1.0/
+
+# Local agent instructions
+.github/agents/edit.agent.md
 
 # Python virtual environments and caches
 .venv/

@@ -34,20 +34,70 @@ function isIgnored(filePath) {
     || /\.(?:min|bundle)\.(?:js|mjs|cjs)$/i.test(filePath);
 }
 
+function eligibleSourcePaths(filePaths) {
+  return filePaths.filter((filePath) => {
+    const extension = path.posix.extname(filePath).toLowerCase();
+    return SOURCE_EXTENSIONS.has(extension) && !isIgnored(filePath);
+  });
+}
+
+function moduleWrapper(eligiblePaths) {
+  const rootDirectories = new Set(
+    eligiblePaths
+      .filter((filePath) => filePath.includes("/"))
+      .map((filePath) => filePath.split("/")[0]),
+  );
+  const wrappers = [...rootDirectories].filter((directory) =>
+    WRAPPER_DIRECTORIES.has(directory.toLowerCase()),
+  );
+  return wrappers.length === 1 ? wrappers[0] : null;
+}
+
 function moduleForPath(filePath, wrapper) {
   const segments = filePath.split("/");
   if (wrapper && segments[0] === wrapper) segments.shift();
   return segments.length > 1 ? segments[0] : "root";
 }
 
+function moduleDirectoryForPath(filePath, wrapper) {
+  const segments = filePath.split("/");
+  const isWrapped = wrapper && segments[0] === wrapper;
+  const moduleSegments = isWrapped ? segments.slice(1) : segments;
+  if (moduleSegments.length <= 1) return isWrapped ? wrapper : "";
+  return isWrapped
+    ? `${wrapper}/${moduleSegments[0]}`
+    : moduleSegments[0];
+}
+
 function resolveRelativeFile(specifier, sourcePath, filePaths) {
   const base = path.posix.normalize(path.posix.join(path.posix.dirname(sourcePath), specifier));
-  const candidates = [
-    base,
+  const candidates = [base];
+  if (specifier.endsWith(".js")) {
+    const extensionlessBase = base.slice(0, -3);
+    candidates.push(
+      `${extensionlessBase}.ts`,
+      `${extensionlessBase}.tsx`,
+      `${extensionlessBase}/index.ts`,
+      `${extensionlessBase}/index.tsx`,
+    );
+  }
+  candidates.push(
     ...[...SOURCE_EXTENSIONS.keys()].map((extension) => `${base}${extension}`),
     ...[...SOURCE_EXTENSIONS.keys()].map((extension) => `${base}/index${extension}`),
-  ];
+  );
   return candidates.find((candidate) => filePaths.has(candidate));
+}
+
+function workspacePackageName(moduleId, manifests) {
+  const name = manifests.get(moduleId)?.name;
+  return typeof name === "string" && name.length > 0 ? name : moduleId;
+}
+
+function findWorkspacePackage(specifier, packageModules) {
+  for (const [name, moduleId] of packageModules) {
+    if (specifier === name || specifier.startsWith(`${name}/`)) return moduleId;
+  }
+  return null;
 }
 
 function addDependency(edgeFiles, sourceId, targetId, sourcePath) {
@@ -55,6 +105,30 @@ function addDependency(edgeFiles, sourceId, targetId, sourcePath) {
   const key = `${sourceId}\0${targetId}`;
   if (!edgeFiles.has(key)) edgeFiles.set(key, new Set());
   edgeFiles.get(key).add(sourcePath);
+}
+
+async function loadModuleManifests(repositoryPath, ref, filePaths, moduleDirectories, configPath) {
+  const manifests = new Map();
+  await Promise.all([...moduleDirectories.entries()].map(async ([moduleId, directory]) => {
+    const packagePath = directory ? `${directory}/package.json` : "package.json";
+    if (!filePaths.includes(packagePath)) return;
+    const { stdout } = await runGit([
+      `--git-dir=${repositoryPath}`,
+      "show",
+      `${ref}:${packagePath}`,
+    ], { configPath });
+    let manifest;
+    try {
+      manifest = JSON.parse(stdout);
+    } catch (error) {
+      throw new Error(`Could not parse ${packagePath}: ${error.message}`);
+    }
+    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+      throw new Error(`${packagePath} must contain a JSON object.`);
+    }
+    manifests.set(moduleId, { ...manifest, path: packagePath });
+  }));
+  return manifests;
 }
 
 function parseGitGrepOutput(stdout, ref) {
@@ -70,20 +144,9 @@ function parseGitGrepOutput(stdout, ref) {
   return records;
 }
 
-export function extractModules(filePaths, importRecords) {
-  const eligiblePaths = filePaths.filter((filePath) => {
-    const extension = path.posix.extname(filePath).toLowerCase();
-    return SOURCE_EXTENSIONS.has(extension) && !isIgnored(filePath);
-  });
-  const rootDirectories = new Set(
-    eligiblePaths
-      .filter((filePath) => filePath.includes("/"))
-      .map((filePath) => filePath.split("/")[0]),
-  );
-  const wrappers = [...rootDirectories].filter((directory) =>
-    WRAPPER_DIRECTORIES.has(directory.toLowerCase()),
-  );
-  const wrapper = wrappers.length === 1 ? wrappers[0] : null;
+export function extractModules(filePaths, importRecords, options = {}) {
+  const eligiblePaths = eligibleSourcePaths(filePaths);
+  const wrapper = moduleWrapper(eligiblePaths);
   const moduleData = new Map();
   const pathModules = new Map();
 
@@ -101,6 +164,14 @@ export function extractModules(filePaths, importRecords) {
 
   const fileSet = new Set(eligiblePaths);
   const moduleIds = new Set(moduleData.keys());
+  const manifests = options.manifests || new Map();
+  const packageModules = new Map();
+  for (const moduleId of moduleIds) {
+    const packageName = workspacePackageName(moduleId, manifests);
+    if (!packageModules.has(packageName)) packageModules.set(packageName, moduleId);
+  }
+  const orderedPackageModules = [...packageModules.entries()]
+    .sort(([left], [right]) => right.length - left.length);
   const javaPackages = new Map();
   for (const { filePath, line } of importRecords) {
     if (path.posix.extname(filePath).toLowerCase() !== ".java") continue;
@@ -111,6 +182,22 @@ export function extractModules(filePaths, importRecords) {
   }
 
   const edgeFiles = new Map();
+  for (const [sourceId, manifest] of manifests) {
+    const dependencyNames = [
+      ...Object.keys(manifest.dependencies || {}),
+      ...Object.keys(manifest.devDependencies || {}),
+      ...Object.keys(manifest.peerDependencies || {}),
+    ];
+    for (const dependencyName of dependencyNames) {
+      addDependency(
+        edgeFiles,
+        sourceId,
+        packageModules.get(dependencyName),
+        manifest.path,
+      );
+    }
+  }
+
   for (const { filePath, line } of importRecords) {
     const sourceId = pathModules.get(filePath);
     if (!sourceId) continue;
@@ -123,12 +210,17 @@ export function extractModules(filePaths, importRecords) {
       )?.[1];
       if (!specifier) continue;
       let targetPath;
+      let targetId;
       if (specifier.startsWith(".") || specifier.startsWith("/")) {
         targetPath = resolveRelativeFile(specifier, filePath, fileSet);
+        targetId = targetPath ? pathModules.get(targetPath) : null;
       } else if (/^(?:@\/|~\/|src\/)/.test(specifier)) {
         targetPath = resolveRelativeFile(specifier.replace(/^(?:@\/|~\/|src\/)/, ""), "", fileSet);
+        targetId = targetPath ? pathModules.get(targetPath) : null;
+      } else {
+        targetId = findWorkspacePackage(specifier, orderedPackageModules);
       }
-      addDependency(edgeFiles, sourceId, targetPath ? pathModules.get(targetPath) : null, filePath);
+      addDependency(edgeFiles, sourceId, targetId, filePath);
       continue;
     }
 
@@ -151,8 +243,11 @@ export function extractModules(filePaths, importRecords) {
         );
         targetId = targetFile ? pathModules.get(targetFile) : null;
       } else {
-        const root = specifier.split(".")[0];
-        targetId = moduleIds.has(root) ? root : null;
+        targetId = findWorkspacePackage(specifier, orderedPackageModules);
+        if (!targetId) {
+          const root = specifier.split(".")[0];
+          targetId = moduleIds.has(root) ? root : null;
+        }
       }
       addDependency(edgeFiles, sourceId, targetId, filePath);
       continue;
@@ -216,5 +311,21 @@ export async function analyzeModules(repositoryPath, defaultBranch, configPath) 
   ], { configPath, allowedExitCodes: [1] });
   const importRecords = parseGitGrepOutput(imports.stdout, ref)
     .filter(({ filePath }) => !isIgnored(filePath));
-  return extractModules(filePaths, importRecords);
+  const eligiblePaths = eligibleSourcePaths(filePaths);
+  const wrapper = moduleWrapper(eligiblePaths);
+  const moduleDirectories = new Map();
+  for (const filePath of eligiblePaths) {
+    const id = moduleForPath(filePath, wrapper);
+    if (!moduleDirectories.has(id)) {
+      moduleDirectories.set(id, moduleDirectoryForPath(filePath, wrapper));
+    }
+  }
+  const manifests = await loadModuleManifests(
+    repositoryPath,
+    ref,
+    filePaths,
+    moduleDirectories,
+    configPath,
+  );
+  return extractModules(filePaths, importRecords, { manifests });
 }

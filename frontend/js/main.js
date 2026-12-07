@@ -23,10 +23,11 @@ const moduleFilter = document.querySelector("#module-filter");
 const historyCard = document.querySelector(".visual-card--timeline");
 const dependencyCard = document.querySelector(".visual-card--graph");
 const zoomScales = [0.8, 0.9, 1, 1.1, 1.2];
-const branchColors = ["#fa4b2b", "#2878b5", "#6a9c45", "#8d62a8", "#d08b20", "#2c9b91"];
+const commitZoomScales = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5];
 const graphState = {
   id: null,
   branch: "",
+  defaultBranch: "",
   branches: [],
   query: "",
   commits: [],
@@ -38,6 +39,20 @@ const graphState = {
 let cy = null;
 let dependencyBaseZoom = 1;
 let searchTimer = null;
+let graphDrag = null;
+let suppressGraphClick = false;
+let graphWheelDelta = 0;
+const graphPan = { x: 0, y: 0 };
+
+document.addEventListener("pointerdown", () => {
+  document.documentElement.classList.add("pointer-focus");
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Tab" || event.key.startsWith("Arrow") || event.key === "Enter" || event.key === " ") {
+    document.documentElement.classList.remove("pointer-focus");
+  }
+});
 
 function setMenuOpen(isOpen) {
   menuPanel.hidden = !isOpen;
@@ -74,6 +89,7 @@ function closeDetails(panel) {
 }
 
 function setDetails(panel, heading, metadata, body) {
+  panel.hidden = true;
   const content = panel.querySelector(".graph-details__content");
   content.replaceChildren();
   const title = document.createElement("h3");
@@ -90,11 +106,15 @@ function setDetails(panel, heading, metadata, body) {
     content.append(message);
   }
   panel.hidden = false;
+  panel.classList.remove("graph-details--entering");
+  void panel.offsetWidth;
+  panel.classList.add("graph-details--entering");
 }
 
 function showRepository(repository, summary) {
   graphState.id = repository.id;
   graphState.branch = "";
+  graphState.defaultBranch = summary.defaultBranch;
   graphState.query = "";
   graphState.commits = [];
   graphState.total = 0;
@@ -172,7 +192,7 @@ function createMoreButton() {
   return button;
 }
 
-function renderCommitGraph() {
+function renderCommitGraph(centerBranch = false) {
   commitGraph.replaceChildren();
   if (graphState.commits.length === 0) {
     const message = document.createElement("p");
@@ -190,11 +210,24 @@ function renderCommitGraph() {
     if (!branchHeads.has(branch.headHash)) branchHeads.set(branch.headHash, []);
     branchHeads.get(branch.headHash).push(branch.name);
   }
+  const colorForLane = (lane) => lane % 10;
   const maxLane = Math.max(...[...positions.values()].map(({ lane }) => lane));
+  const rootStyle = getComputedStyle(document.documentElement);
+  const metric = (name) => Number.parseFloat(rootStyle.getPropertyValue(name));
+  const laneGap = metric("--commit-lane-gap");
   const rowHeight = 34;
-  const width = Math.max(720, 180 + (maxLane + 1) * 54 + 650);
-  const height = 32 + graphState.commits.length * rowHeight + 16;
-  const scale = zoomScales[graphState.zoomIndex];
+  const scale = commitZoomScales[graphState.zoomIndex];
+  const branchName = graphState.branch || graphState.defaultBranch;
+  const branch = graphState.branches.find((item) => item.name === branchName);
+  const branchHead = graphState.commits.find((item) => item.hash === branch?.headHash)
+    || graphState.commits.find((item) => item.branches.includes(branchName));
+  const branchLane = positions.get(branchHead?.hash)?.lane ?? 0;
+  const firstX = Math.max(36, commitGraph.clientWidth / (2 * scale) - branchLane * laneGap);
+  const firstY = Math.max(18, commitGraph.clientHeight / (2 * scale));
+  const laneX = (lane) => firstX + lane * laneGap;
+  const rowY = (row) => firstY + row * rowHeight;
+  const width = Math.max(720, firstX + maxLane * laneGap + 220);
+  const height = firstY * 2 + (graphState.commits.length - 1) * rowHeight;
   const svg = svgElement("svg", {
     width: Math.round(width * scale),
     height: Math.round(height * scale),
@@ -208,15 +241,15 @@ function renderCommitGraph() {
     for (const parentHash of commit.parents) {
       const parent = positions.get(parentHash);
       if (!parent) continue;
-      const x1 = 36 + current.lane * 54;
-      const y1 = 18 + current.row * rowHeight;
-      const x2 = 36 + parent.lane * 54;
-      const y2 = 18 + parent.row * rowHeight;
+      const x1 = laneX(current.lane);
+      const y1 = rowY(current.row);
+      const x2 = laneX(parent.lane);
+      const y2 = rowY(parent.row);
       const midpoint = (y1 + y2) / 2;
+      const branchIndex = colorForLane(current.lane);
       const path = svgElement("path", {
-        class: "commit-edge",
+        class: `commit-edge commit-edge--lane-${branchIndex}`,
         d: `M ${x1} ${y1} C ${x1} ${midpoint}, ${x2} ${midpoint}, ${x2} ${y2}`,
-        stroke: branchColors[current.lane % branchColors.length],
       });
       svg.append(path);
     }
@@ -224,14 +257,14 @@ function renderCommitGraph() {
 
   for (const commit of graphState.commits) {
     const { lane, row } = positions.get(commit.hash);
-    const x = 36 + lane * 54;
-    const y = 18 + row * rowHeight;
-    const color = branchColors[lane % branchColors.length];
+    const branchIndex = colorForLane(lane);
+    const x = laneX(lane);
+    const y = rowY(row);
     const node = svgElement("g", {
-      class: "commit-node",
+      class: `commit-node commit-node--lane-${branchIndex}`,
       tabindex: "0",
       role: "button",
-      "aria-label": `${commit.subject || "Commit"} by ${commit.author || "Unknown author"}`,
+      "aria-label": `${commit.hash.slice(0, 7)}: ${commit.subject || "Commit"} by ${commit.author || "Unknown author"}`,
       "data-hash": commit.hash,
     });
     const title = svgElement("title");
@@ -242,7 +275,6 @@ function renderCommitGraph() {
       cx: x,
       cy: y,
       r: 6,
-      stroke: color,
     }));
     const hashLabel = svgElement("text", {
       class: "commit-node__hash",
@@ -257,18 +289,18 @@ function renderCommitGraph() {
       y: y + 4,
     });
     const subject = commit.subject || "(no subject)";
-    subjectLabel.textContent = subject.length > 64 ? `${subject.slice(0, 61)}…` : subject;
+    subjectLabel.textContent = subject.length > 16 ? `${subject.slice(0, 13)}…` : subject;
     node.append(subjectLabel);
     const branchNames = branchHeads.get(commit.hash);
     if (branchNames?.length) {
       const branchLabel = svgElement("text", {
         class: "commit-node__branch",
-        x: x + 530,
-        y: y + 4,
-        fill: color,
+        x,
+        y: y - 12,
+        "text-anchor": "middle",
       });
       const label = branchNames.join(", ");
-      branchLabel.textContent = label.length > 24 ? `${label.slice(0, 21)}…` : label;
+      branchLabel.textContent = label.length > 16 ? `${label.slice(0, 13)}…` : label;
       node.append(branchLabel);
     }
     node.addEventListener("click", () => void showCommitDetails(commit.hash));
@@ -282,7 +314,89 @@ function renderCommitGraph() {
   }
 
   commitGraph.append(svg, createMoreButton());
+  applyGraphPan();
+  if (centerBranch) centerCommitGraph();
 }
+
+function applyGraphPan() {
+  const svg = commitGraph.querySelector("svg");
+  if (svg) svg.style.transform = `translate3d(${graphPan.x}px, ${graphPan.y}px, 0)`;
+}
+
+function centerCommitGraph() {
+  const branchName = graphState.branch || graphState.defaultBranch;
+  const branch = graphState.branches.find((item) => item.name === branchName);
+  const commit = graphState.commits.find((item) => item.hash === branch?.headHash)
+    || graphState.commits.find((item) => item.branches.includes(branchName))
+    || graphState.commits[0];
+  if (!commit) return;
+  const node = commitGraph.querySelector(`[data-hash="${commit.hash}"]`);
+  if (!node) return;
+
+  const graphBounds = commitGraph.getBoundingClientRect();
+  const dotBounds = node.querySelector(".commit-node__dot").getBoundingClientRect();
+  graphPan.x += graphBounds.left + commitGraph.clientWidth / 2 - dotBounds.left - dotBounds.width / 2;
+  graphPan.y += graphBounds.top + commitGraph.clientHeight / 2 - dotBounds.top - dotBounds.height / 2;
+  applyGraphPan();
+}
+
+commitGraph.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || event.target.closest(".graph-more")) return;
+  graphDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    panX: graphPan.x,
+    panY: graphPan.y,
+    isDragging: false,
+  };
+});
+
+document.addEventListener("pointermove", (event) => {
+  if (!graphDrag || event.pointerId !== graphDrag.pointerId) return;
+  const deltaX = event.clientX - graphDrag.startX;
+  const deltaY = event.clientY - graphDrag.startY;
+  if (!graphDrag.isDragging && Math.hypot(deltaX, deltaY) < 5) return;
+  graphDrag.isDragging = true;
+  commitGraph.classList.add("is-panning");
+  graphPan.x = graphDrag.panX + deltaX;
+  graphPan.y = graphDrag.panY + deltaY;
+  applyGraphPan();
+  event.preventDefault();
+});
+
+function finishGraphDrag(event) {
+  if (!graphDrag || event.pointerId !== graphDrag.pointerId) return;
+  if (graphDrag.isDragging) {
+    suppressGraphClick = true;
+    setTimeout(() => { suppressGraphClick = false; }, 0);
+  }
+  graphDrag = null;
+  commitGraph.classList.remove("is-panning");
+}
+
+document.addEventListener("pointerup", finishGraphDrag);
+document.addEventListener("pointercancel", finishGraphDrag);
+commitGraph.addEventListener("click", (event) => {
+  if (!suppressGraphClick) return;
+  suppressGraphClick = false;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+
+commitGraph.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const deltaScale = event.deltaMode === 1
+    ? 40
+    : event.deltaMode === 2
+      ? commitGraph.clientHeight
+      : 1;
+  graphWheelDelta += event.deltaY * deltaScale;
+  const steps = Math.trunc(graphWheelDelta / 100);
+  if (!steps) return;
+  graphWheelDelta -= steps * 100;
+  setCardZoom(historyCard, graphState.zoomIndex - steps);
+}, { passive: false });
 
 async function loadGraphPage(reset) {
   if (!graphState.id || (!reset && graphState.loading)) return;
@@ -311,10 +425,11 @@ async function loadGraphPage(reset) {
     if (controller !== graphState.request) return;
     graphState.total = result.total;
     graphState.branches = result.branches;
+    graphState.defaultBranch = result.defaultBranch;
     graphState.commits = reset
       ? result.commits
       : [...graphState.commits, ...result.commits];
-    renderCommitGraph();
+    renderCommitGraph(reset);
     historyStatus.textContent =
       `Showing ${graphState.commits.length} of ${graphState.total} commits`;
   } catch (error) {
@@ -521,7 +636,8 @@ async function setCardFullscreen(card, isFullscreen) {
 }
 
 function setCardZoom(card, nextIndex) {
-  const index = Math.max(0, Math.min(zoomScales.length - 1, nextIndex));
+  const zoomLevels = card === historyCard ? commitZoomScales : zoomScales;
+  const index = Math.max(0, Math.min(zoomLevels.length - 1, nextIndex));
   card.dataset.zoomIndex = String(index);
   if (card === historyCard) {
     graphState.zoomIndex = index;
@@ -530,7 +646,7 @@ function setCardZoom(card, nextIndex) {
   }
   if (cy) {
     cy.zoom({
-      level: dependencyBaseZoom * zoomScales[index],
+      level: dependencyBaseZoom * zoomLevels[index],
       renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
     });
   }
@@ -551,7 +667,7 @@ document.querySelectorAll(".graph-tools").forEach((toolbar) => {
       setCardZoom(card, currentIndex - 1);
     } else if (action === "reset") {
       setCardZoom(card, 2);
-      if (card === historyCard) commitGraph.scrollTo(0, 0);
+      if (card === historyCard) centerCommitGraph();
       if (card === dependencyCard && cy) cy.fit(undefined, 32);
       await setCardFullscreen(card, false);
     } else if (action === "fullscreen") {
