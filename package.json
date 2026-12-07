@@ -1,8 +1,17 @@
 {
-  "name": "gitxplain-frontend",
-  "version": "1.0.0",
+  "name": "gitxplain",
   "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "backend"
+  ],
   "scripts": {
-    "start": "python -m http.server 8000 --directory frontend"
+    "start": "npm --workspace backend start",
+    "test": "npm --workspace backend test"
+  },
+  "devDependencies": {
+    "cytoscape": "^3.35.0"
   }
 }

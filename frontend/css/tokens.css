@@ -50,4 +50,12 @@
   --submit-size-mobile: 3rem;
   --content-width: 60rem;
   --panel-shadow: 0 1rem 3rem rgb(48 37 29 / 16%);
+  --dashboard-main-ratio: 2.875fr;
+  --dashboard-padding-x: clamp(1rem, 2.60417vw, 3.125rem);
+  --dashboard-padding-y: clamp(1rem, 4.62963vh, 3.125rem);
+  --dashboard-column-gap: clamp(1rem, 1.5625vw, 1.875rem);
+  --dashboard-row-gap: clamp(1rem, 2.59259vh, 1.75rem);
+  --dashboard-brand-width: clamp(7rem, 8.3333vw, 10rem);
+  --graph-tools-width: clamp(8.5rem, 9.4487vw, 11.3384rem);
+  --graph-tools-height: clamp(2rem, 3.8972vh, 2.6306rem);
 }
