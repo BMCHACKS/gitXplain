@@ -13,6 +13,8 @@ const siteHeader = document.querySelector(".site-header");
 const dashboard = document.querySelector(".dashboard");
 const chatRepositoryName = document.querySelector("#repository-name");
 const repositorySummary = document.querySelector("#repository-summary");
+const syncStatus = document.querySelector("#sync-status");
+const refreshButton = document.querySelector("#refresh-repository");
 const branchFilter = document.querySelector("#branch-filter");
 const commitSearch = document.querySelector("#commit-search");
 const commitGraph = document.querySelector("#commit-graph");
@@ -54,6 +56,8 @@ const cursorColor = getComputedStyle(document.documentElement)
   .trim();
 let cursorPosition = null;
 let cursorFrame = 0;
+let currentRepository = null;
+let lastSyncedAt = null;
 
 function resizeCursorCanvas() {
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
@@ -194,6 +198,8 @@ function setDetails(panel, heading, metadata, body) {
 }
 
 function showRepository(repository, summary) {
+  currentRepository = repository;
+  lastSyncedAt = summary.lastSyncedAt || summary.indexedAt || null;
   graphState.id = repository.id;
   graphState.branch = "";
   graphState.defaultBranch = summary.defaultBranch;
@@ -216,6 +222,11 @@ function showRepository(repository, summary) {
   repositorySummary.textContent =
     `Default branch: ${summary.defaultBranch} · ${summary.branches.length} branches · ` +
     `${commitCount} commits on the default branch · ${sizeInMb} MB`;
+  const syncedDate = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleString()
+    : "unknown";
+  syncStatus.textContent = `Last synced: ${syncedDate}${summary.syncWarning ? ` · ${summary.syncWarning}` : ""}`;
+  refreshButton.disabled = false;
 
   formMessage.textContent = "";
   progressPanel.hidden = true;
@@ -226,6 +237,37 @@ function showRepository(repository, summary) {
   dependencyStatus.textContent = "Loading module relationships…";
   void loadGraphPage(true);
   void loadModules();
+}
+
+async function requestRepositoryLoad(url, { onProgress, onComplete, onError }) {
+  try {
+    const response = await fetch("/api/repos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Repository could not be loaded.");
+
+    const eventSource = new EventSource(`/api/repos/${encodeURIComponent(result.id)}/progress`);
+    eventSource.addEventListener("progress", (progressEvent) => {
+      onProgress?.(JSON.parse(progressEvent.data));
+    });
+    eventSource.addEventListener("complete", (completeEvent) => {
+      eventSource.close();
+      onComplete(JSON.parse(completeEvent.data));
+    });
+    eventSource.addEventListener("error", (errorEvent) => {
+      eventSource.close();
+      if (errorEvent.data) {
+        onError(JSON.parse(errorEvent.data).message);
+      } else {
+        onError("Connection to the server was lost while loading the repository. Try again.");
+      }
+    });
+  } catch (error) {
+    onError(error.message || "Could not connect to GitXplain. Start it with npm start and try again.");
+  }
 }
 
 function svgElement(name, attributes = {}) {
@@ -807,35 +849,26 @@ repositoryForm.addEventListener("submit", async (event) => {
   submitButton.disabled = true;
   repositoryInput.disabled = true;
 
-  try {
-    const response = await fetch("/api/repos", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Repository could not be loaded.");
+  await requestRepositoryLoad(url, {
+    onProgress: (progress) => setProgress(progress.message, progress.percent || 0),
+    onComplete: (complete) => showRepository(complete.repository, complete),
+    onError: (message) => showLoadError(message),
+  });
+});
 
-    const eventSource = new EventSource(`/api/repos/${encodeURIComponent(result.id)}/progress`);
-    eventSource.addEventListener("progress", (progressEvent) => {
-      const progress = JSON.parse(progressEvent.data);
-      setProgress(progress.message, progress.percent || 0);
-    });
-    eventSource.addEventListener("complete", (completeEvent) => {
-      const complete = JSON.parse(completeEvent.data);
-      eventSource.close();
-      showRepository(complete.repository, complete);
-    });
-    eventSource.addEventListener("error", (errorEvent) => {
-      eventSource.close();
-      if (errorEvent.data) {
-        const error = JSON.parse(errorEvent.data);
-        showLoadError(error.message);
-      } else {
-        showLoadError("Connection to the server was lost while loading the repository. Try again.");
-      }
-    });
-  } catch (error) {
-    showLoadError(error.message || "Could not connect to GitXplain. Start it with npm start and try again.");
-  }
+refreshButton.addEventListener("click", async () => {
+  if (!currentRepository) return;
+  refreshButton.disabled = true;
+  syncStatus.textContent = "Checking for repository updates…";
+  await requestRepositoryLoad(currentRepository.url, {
+    onProgress: (progress) => {
+      syncStatus.textContent = progress.message;
+    },
+    onComplete: (complete) => showRepository(complete.repository, complete),
+    onError: (message) => {
+      const syncedDate = lastSyncedAt ? new Date(lastSyncedAt).toLocaleString() : "unknown";
+      syncStatus.textContent = `Refresh failed. Last synced: ${syncedDate} · ${message}`;
+      refreshButton.disabled = false;
+    },
+  });
 });

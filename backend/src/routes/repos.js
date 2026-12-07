@@ -65,11 +65,11 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
     }
 
     const currentJob = jobs.get(repository.id);
-    if (currentJob && currentJob.status !== "error") {
+    if (currentJob?.status === "running") {
       response.status(202).json({ id: repository.id });
       return;
     }
-    if (currentJob?.status === "error") jobs.delete(repository.id);
+    if (currentJob) jobs.delete(repository.id);
     if (activeClones >= MAX_ACTIVE_CLONES) {
       response.status(429).json({ error: "Two repositories are already being loaded. Try again shortly." });
       return;
@@ -80,24 +80,33 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
     activeClones += 1;
     response.status(202).json({ id: repository.id });
 
+    const storedRepository = database.prepare(
+      "SELECT * FROM repositories WHERE id = ?",
+    ).get(repository.id);
+    const cachedRepository = storedRepository
+      ? {
+          ...storedRepository,
+          branches: database.prepare(
+            "SELECT name, head_hash FROM branches WHERE repository_id = ?",
+          ).all(repository.id),
+        }
+      : null;
+
     cloneRepository(repository, repositoriesDirectory, (progress) => {
-      if (progress.phase === "complete") {
+      if (progress.phase === "complete" && !progress.cacheHit) {
         emit(job, "progress", {
           phase: "analyzing",
           message: "Building commit and dependency graphs.",
           percent: 92,
         });
-      } else {
+      } else if (progress.phase !== "complete") {
         emit(job, "progress", progress);
       }
-    })
+    }, cachedRepository)
       .then(async (summary) => {
-        const analysis = await indexRepository(
-          database,
-          repository,
-          repositoriesDirectory,
-          summary,
-        );
+        const analysis = summary.cacheHit
+          ? { indexedAt: summary.lastSyncedAt }
+          : await indexRepository(database, repository, repositoriesDirectory, summary);
         if (job.status !== "complete") {
           emit(job, "complete", {
             phase: "complete",
@@ -134,7 +143,7 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
 
     response.set({
       "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
+      "Cache-Control": "no-store, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     });
@@ -306,16 +315,19 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
       const repository = findRepository(database, request.params.id);
       const modules = database.prepare(`
         SELECT id, label, file_count AS fileCount, languages
-        FROM modules WHERE repository_id = ? ORDER BY label
-      `).all(repository.id).map((module) => ({
+        FROM modules
+        WHERE repository_id = ? AND default_branch_hash = ?
+        ORDER BY label
+      `).all(repository.id, repository.default_branch_hash).map((module) => ({
         ...module,
         languages: JSON.parse(module.languages),
       }));
       const edges = database.prepare(`
         SELECT source_id AS source, target_id AS target, via_files AS viaFiles
-        FROM dependencies WHERE repository_id = ?
+        FROM dependencies
+        WHERE repository_id = ? AND default_branch_hash = ?
         ORDER BY source_id, target_id
-      `).all(repository.id).map((edge) => {
+      `).all(repository.id, repository.default_branch_hash).map((edge) => {
         const viaFiles = JSON.parse(edge.viaFiles);
         return { source: edge.source, target: edge.target, viaFileCount: viaFiles.length };
       });
@@ -330,8 +342,9 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
       const repository = findRepository(database, request.params.id);
       const module = database.prepare(`
         SELECT id, label, file_count AS fileCount, languages
-        FROM modules WHERE repository_id = ? AND id = ?
-      `).get(repository.id, request.params.moduleId);
+        FROM modules
+        WHERE repository_id = ? AND default_branch_hash = ? AND id = ?
+      `).get(repository.id, repository.default_branch_hash, request.params.moduleId);
       if (!module) {
         throw new RepositoryError("MODULE_NOT_FOUND", "Module was not found in this repository.", 404);
       }
@@ -339,9 +352,10 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
       const dependencies = database.prepare(`
         SELECT source_id AS source, target_id AS target, via_files AS viaFiles
         FROM dependencies
-        WHERE repository_id = ? AND (source_id = ? OR target_id = ?)
+        WHERE repository_id = ? AND default_branch_hash = ?
+          AND (source_id = ? OR target_id = ?)
         ORDER BY source_id, target_id
-      `).all(repository.id, module.id, module.id).map((edge) => ({
+      `).all(repository.id, repository.default_branch_hash, module.id, module.id).map((edge) => ({
         source: edge.source,
         target: edge.target,
         viaFiles: JSON.parse(edge.viaFiles),

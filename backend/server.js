@@ -11,6 +11,10 @@ const dataDirectory = path.join(projectRoot, "data");
 const database = createDatabase(path.join(dataDirectory, "gitxplain.sqlite"));
 
 app.disable("x-powered-by");
+app.use("/api", (_request, response, next) => {
+  response.set("Cache-Control", "no-store");
+  next();
+});
 app.use(express.json({ limit: "16kb" }));
 app.get("/api/health", (_request, response) => {
   response.json({ status: "ok" });

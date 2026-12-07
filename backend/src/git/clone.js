@@ -72,14 +72,21 @@ async function summarizeClone(repositoryPath, configPath, defaultBranch) {
 
   const branchDetails = [];
   for (const branch of branches) {
-    const { stdout } = await runGit([
-      `--git-dir=${repositoryPath}`,
-      "rev-list",
-      "--count",
-      `refs/heads/${branch}`,
-    ], { configPath });
-    const commitCount = Number(stdout.trim());
-    branchDetails.push({ name: branch, commitCount });
+    const [{ stdout: count }, { stdout: headHash }] = await Promise.all([
+      runGit([
+        `--git-dir=${repositoryPath}`,
+        "rev-list",
+        "--count",
+        `refs/heads/${branch}`,
+      ], { configPath }),
+      runGit([
+        `--git-dir=${repositoryPath}`,
+        "rev-parse",
+        `refs/heads/${branch}`,
+      ], { configPath }),
+    ]);
+    const commitCount = Number(count.trim());
+    branchDetails.push({ name: branch, commitCount, headHash: headHash.trim() });
   }
 
   return {
@@ -89,30 +96,45 @@ async function summarizeClone(repositoryPath, configPath, defaultBranch) {
   };
 }
 
-async function checkRemote(cloneUrl, configPath) {
+async function getRemoteBranches(cloneUrl, configPath) {
   let heads;
-  let head;
   try {
-    [heads, head] = await Promise.all([
-      runGit(["ls-remote", "--heads", cloneUrl], { configPath, timeoutMs: 30_000 }),
-      runGit(["ls-remote", "--symref", cloneUrl, "HEAD"], { configPath, timeoutMs: 30_000 }),
-    ]);
+    heads = await runGit(["ls-remote", "--heads", cloneUrl], {
+      configPath,
+      timeoutMs: 30_000,
+    });
   } catch (error) {
     if (error?.code === "GIT_UNAVAILABLE" || error?.code === "GIT_TIMEOUT") throw error;
     throw new RepositoryError("REPOSITORY_UNAVAILABLE", "Repository not found or private, or GitHub is unreachable.");
   }
 
-  const branchNames = heads.stdout
-    .split(/\r?\n/)
-    .map((line) => line.match(/^[0-9a-f]+\s+refs\/heads\/(.+)$/i)?.[1])
-    .filter(Boolean);
-  if (branchNames.length === 0) {
+  const branches = new Map();
+  for (const line of heads.stdout.split(/\r?\n/).filter(Boolean)) {
+    const match = line.match(/^([0-9a-f]{40,64})\s+refs\/heads\/(.+)$/i);
+    if (match) branches.set(match[2], match[1]);
+  }
+  if (branches.size === 0) {
     throw new RepositoryError("EMPTY_REPOSITORY", "This repository is empty and has no branches.");
   }
-  assertBranchCount(branchNames);
+  assertBranchCount([...branches.keys()]);
+  return branches;
+}
 
-  const defaultBranch = head.stdout.match(/^ref:\s+refs\/heads\/(.+)\s+HEAD$/m)?.[1];
-  return { defaultBranch: defaultBranch || branchNames[0] };
+async function getRemoteDefaultBranch(cloneUrl, configPath, branches, fallbackBranch) {
+  const { stdout } = await runGit(["ls-remote", "--symref", cloneUrl, "HEAD"], {
+    configPath,
+    timeoutMs: 30_000,
+  });
+  const defaultBranch = stdout.match(/^ref:\s+refs\/heads\/(.+)\s+HEAD$/m)?.[1];
+  if (branches.has(defaultBranch)) return defaultBranch;
+  if (branches.has(fallbackBranch)) return fallbackBranch;
+  return branches.keys().next().value;
+}
+
+export function branchTipsMatch(remoteBranches, cachedBranches) {
+  if (remoteBranches.size !== cachedBranches.length) return false;
+  const cachedTips = new Map(cachedBranches.map((branch) => [branch.name, branch.head_hash]));
+  return [...remoteBranches].every(([name, hash]) => cachedTips.get(name) === hash);
 }
 
 function repositoryDetails(repository) {
@@ -124,7 +146,7 @@ function repositoryDetails(repository) {
   };
 }
 
-export async function cloneRepository(repository, repositoriesDirectory, onProgress) {
+export async function cloneRepository(repository, repositoriesDirectory, onProgress, cachedRepository = null) {
   const { id, cloneUrl } = repository;
   await mkdir(repositoriesDirectory, { recursive: true });
   const configPath = path.resolve(repositoriesDirectory, "..", ".gitxplain-empty-config");
@@ -138,32 +160,93 @@ export async function cloneRepository(repository, repositoriesDirectory, onProgr
     if (error.code !== "ENOENT") throw error;
   }
   if (existing?.isDirectory()) {
+    let defaultBranch;
+    let summary;
     try {
       const { stdout } = await runGit([
         `--git-dir=${repositoryPath}`,
         "symbolic-ref",
         "HEAD",
       ], { configPath });
-      const defaultBranch = stdout.trim().replace(/^refs\/heads\//, "");
-      const summary = await summarizeClone(repositoryPath, configPath, defaultBranch);
+      defaultBranch = stdout.trim().replace(/^refs\/heads\//, "");
+      summary = await summarizeClone(repositoryPath, configPath, defaultBranch);
       assertRepositorySize(summary.repositoryBytes);
+    } catch (error) {
+      if (!(error instanceof RepositoryError) || error.code !== "GIT_FAILED") throw error;
+      onProgress({ phase: "checking", message: "Replacing an invalid cached clone.", percent: 3 });
+      await rm(repositoryPath, { recursive: true, force: true });
+    }
+    if (summary) {
+      let remoteBranches;
+      try {
+        remoteBranches = await getRemoteBranches(cloneUrl, configPath);
+      } catch {
+        summary = {
+          ...summary,
+          ...(cachedRepository ? { cacheHit: true } : {}),
+          lastSyncedAt: cachedRepository?.indexed_at || new Date(existing.mtimeMs).toISOString(),
+          syncWarning: "GitHub could not be checked. Showing the cached repository copy.",
+        };
+        onProgress({
+          phase: "complete",
+          message: "Showing the cached repository copy.",
+          percent: 100,
+          repository: repositoryDetails(repository),
+          ...summary,
+        });
+        return summary;
+      }
+
+      const localBranches = cachedRepository?.branches || summary.branches.map((branch) => ({
+        name: branch.name,
+        head_hash: branch.headHash,
+      }));
+      if (branchTipsMatch(remoteBranches, localBranches)) {
+        if (cachedRepository) {
+          summary = {
+            ...summary,
+            cacheHit: true,
+            lastSyncedAt: cachedRepository.indexed_at,
+          };
+        }
+      } else {
+        onProgress({ phase: "fetching", message: "Updating repository history.", percent: 10 });
+        await runGit([
+          `--git-dir=${repositoryPath}`,
+          "fetch",
+          "--prune",
+          "origin",
+          "+refs/heads/*:refs/heads/*",
+        ], {
+          configPath,
+          timeoutMs: CLONE_TIMEOUT_MS,
+          timeoutMessage: "Updating timed out. Check your connection and try again.",
+          sizeLimitDirectory: repositoryPath,
+        });
+        defaultBranch = await getRemoteDefaultBranch(
+          cloneUrl,
+          configPath,
+          remoteBranches,
+          cachedRepository?.default_branch || defaultBranch,
+        );
+        summary = await summarizeClone(repositoryPath, configPath, defaultBranch);
+        assertRepositorySize(summary.repositoryBytes);
+        summary.updated = true;
+      }
       onProgress({
         phase: "complete",
-        message: "Repository is ready.",
+        message: summary.updated ? "Repository history is updated." : "Repository is ready.",
         percent: 100,
         repository: repositoryDetails(repository),
         ...summary,
       });
       return summary;
-    } catch (error) {
-      if (!(error instanceof RepositoryError) || error.code !== "GIT_FAILED") throw error;
-      onProgress({ phase: "checking", message: "Replacing an invalid cached clone.", percent: 3 });
     }
-    await rm(repositoryPath, { recursive: true, force: true });
   }
 
   onProgress({ phase: "checking", message: "Checking repository access and limits.", percent: 5 });
-  const remote = await checkRemote(cloneUrl, configPath);
+  const remoteBranches = await getRemoteBranches(cloneUrl, configPath);
+  const defaultBranch = await getRemoteDefaultBranch(cloneUrl, configPath, remoteBranches, null);
   onProgress({ phase: "cloning", message: "Cloning repository history.", percent: 15 });
   let lastClonePercent = 15;
 
@@ -202,7 +285,7 @@ export async function cloneRepository(repository, repositoriesDirectory, onProgr
     });
 
     onProgress({ phase: "checking", message: "Checking branch and repository limits.", percent: 85 });
-    const summary = await summarizeClone(repositoryPath, configPath, remote.defaultBranch);
+    const summary = await summarizeClone(repositoryPath, configPath, defaultBranch);
     assertRepositorySize(summary.repositoryBytes);
     onProgress({
       phase: "complete",

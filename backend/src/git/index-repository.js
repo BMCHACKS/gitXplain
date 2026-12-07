@@ -84,10 +84,15 @@ export async function indexRepository(database, repository, repositoriesDirector
     collectHistory(repositoryPath, summary, configPath),
     analyzeModules(repositoryPath, summary.defaultBranch, configPath),
   ]);
+  const defaultBranchHash = branchHeads.get(summary.defaultBranch);
+  if (!defaultBranchHash) {
+    throw new Error(`Git returned no commits for default branch "${summary.defaultBranch}".`);
+  }
+  const indexedAt = summary.lastSyncedAt || new Date().toISOString();
   const insertRepository = database.prepare(`
     INSERT INTO repositories
-      (id, owner, name, url, default_branch, repository_bytes, indexed_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+      (id, owner, name, url, default_branch, default_branch_hash, repository_bytes, indexed_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertBranch = database.prepare(
     "INSERT INTO branches (repository_id, name, commit_count, head_hash) VALUES (?, ?, ?, ?)",
@@ -104,12 +109,14 @@ export async function indexRepository(database, repository, repositoriesDirector
     "INSERT OR IGNORE INTO commit_branches (repository_id, commit_hash, branch_name) VALUES (?, ?, ?)",
   );
   const insertModule = database.prepare(`
-    INSERT INTO modules (repository_id, id, label, file_count, languages)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO modules
+      (repository_id, default_branch_hash, id, label, file_count, languages)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
   const insertDependency = database.prepare(`
-    INSERT INTO dependencies (repository_id, source_id, target_id, via_files)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO dependencies
+      (repository_id, default_branch_hash, source_id, target_id, via_files)
+    VALUES (?, ?, ?, ?, ?)
   `);
 
   database.transaction(() => {
@@ -120,8 +127,9 @@ export async function indexRepository(database, repository, repositoriesDirector
       repository.name,
       repository.url,
       summary.defaultBranch,
+      defaultBranchHash,
       summary.repositoryBytes,
-      new Date().toISOString(),
+      indexedAt,
     );
     for (const branch of summary.branches) {
       const headHash = branchHeads.get(branch.name);
@@ -147,6 +155,7 @@ export async function indexRepository(database, repository, repositoriesDirector
     for (const module of moduleData.modules) {
       insertModule.run(
         repository.id,
+        defaultBranchHash,
         module.id,
         module.label,
         module.fileCount,
@@ -156,6 +165,7 @@ export async function indexRepository(database, repository, repositoriesDirector
     for (const edge of moduleData.edges) {
       insertDependency.run(
         repository.id,
+        defaultBranchHash,
         edge.source,
         edge.target,
         JSON.stringify(edge.viaFiles),
@@ -167,5 +177,6 @@ export async function indexRepository(database, repository, repositoriesDirector
     commitCount: commits.length,
     moduleCount: moduleData.modules.length,
     dependencyCount: moduleData.edges.length,
+    indexedAt,
   };
 }

@@ -14,6 +14,7 @@ export function createDatabase(filename) {
       name TEXT NOT NULL,
       url TEXT NOT NULL,
       default_branch TEXT NOT NULL,
+      default_branch_hash TEXT NOT NULL DEFAULT '',
       repository_bytes INTEGER NOT NULL,
       indexed_at TEXT NOT NULL
     );
@@ -58,6 +59,7 @@ export function createDatabase(filename) {
       ON commits(repository_id, subject);
     CREATE TABLE IF NOT EXISTS modules (
       repository_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+      default_branch_hash TEXT NOT NULL DEFAULT '',
       id TEXT NOT NULL,
       label TEXT NOT NULL,
       file_count INTEGER NOT NULL,
@@ -66,6 +68,7 @@ export function createDatabase(filename) {
     );
     CREATE TABLE IF NOT EXISTS dependencies (
       repository_id TEXT NOT NULL,
+      default_branch_hash TEXT NOT NULL DEFAULT '',
       source_id TEXT NOT NULL,
       target_id TEXT NOT NULL,
       via_files TEXT NOT NULL,
@@ -80,5 +83,45 @@ export function createDatabase(filename) {
   if (!branchColumns.some((column) => column.name === "head_hash")) {
     database.exec("ALTER TABLE branches ADD COLUMN head_hash TEXT NOT NULL DEFAULT ''");
   }
+  for (const [table, column] of [
+    ["repositories", "default_branch_hash"],
+    ["modules", "default_branch_hash"],
+    ["dependencies", "default_branch_hash"],
+  ]) {
+    const columns = database.pragma(`table_info(${table})`);
+    if (!columns.some((entry) => entry.name === column)) {
+      database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+    }
+  }
+  const repositoryColumns = database.pragma("table_info(repositories)");
+  if (repositoryColumns.some((column) => column.name === "default_branch")) {
+    database.exec(`
+      UPDATE repositories
+      SET default_branch_hash = COALESCE((
+        SELECT head_hash FROM branches
+        WHERE branches.repository_id = repositories.id
+          AND branches.name = repositories.default_branch
+      ), '')
+      WHERE default_branch_hash = '';
+      UPDATE modules
+      SET default_branch_hash = COALESCE((
+        SELECT repositories.default_branch_hash
+        FROM repositories WHERE repositories.id = modules.repository_id
+      ), '')
+      WHERE default_branch_hash = '';
+      UPDATE dependencies
+      SET default_branch_hash = COALESCE((
+        SELECT repositories.default_branch_hash
+        FROM repositories WHERE repositories.id = dependencies.repository_id
+      ), '')
+      WHERE default_branch_hash = '';
+    `);
+  }
+  database.exec(`
+    CREATE INDEX IF NOT EXISTS modules_tip_idx
+      ON modules(repository_id, default_branch_hash);
+    CREATE INDEX IF NOT EXISTS dependencies_tip_idx
+      ON dependencies(repository_id, default_branch_hash);
+  `);
   return database;
 }

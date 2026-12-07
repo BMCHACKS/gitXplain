@@ -110,6 +110,9 @@ test("indexes Git parents and default-branch module import evidence", async () =
       SELECT head_hash FROM branches WHERE repository_id = ? AND name = 'main'
     `).get(repositoryId).head_hash, merge.hash);
     assert.equal(database.prepare(`
+      SELECT default_branch_hash FROM repositories WHERE id = ?
+    `).get(repositoryId).default_branch_hash, merge.hash);
+    assert.equal(database.prepare(`
       SELECT COUNT(*) AS count
       FROM commit_parents parent
       JOIN commits child
@@ -133,6 +136,13 @@ test("indexes Git parents and default-branch module import evidence", async () =
     assert.ok(evidence.includes("src/api/index.js"));
     assert.ok(evidence.includes("src/api/task.py"));
     assert.ok(evidence.includes("src/api/Api.java"));
+    assert.equal(database.prepare(`
+      SELECT default_branch_hash FROM modules WHERE repository_id = ? AND id = 'api'
+    `).get(repositoryId).default_branch_hash, merge.hash);
+    assert.equal(database.prepare(`
+      SELECT default_branch_hash FROM dependencies
+      WHERE repository_id = ? AND source_id = 'api' AND target_id = 'core'
+    `).get(repositoryId).default_branch_hash, merge.hash);
   } finally {
     database.close();
     await rm(directory, { recursive: true, force: true });

@@ -21,7 +21,11 @@ npm start
 
 Open `http://127.0.0.1:8000`. Enter a public repository URL such as
 `https://github.com/owner/repository`. Repositories are cached under `data/`
-using a hash of the normalized URL.
+using a hash of the normalized URL. When a cached repository is submitted,
+GitXplain checks all remote branch tips before reusing its index. Changed refs
+are fetched and re-indexed; if GitHub cannot be checked, the saved copy is
+shown with its last-synced time. Use **Refresh** in the dashboard to check
+again.
 
 Run the backend tests with:
 
@@ -44,6 +48,9 @@ npm test
 - `GET /api/repos/:id/modules` returns modules and detected dependency edges.
 - `GET /api/repos/:id/modules/:moduleId` returns a module and the source files
   that provide import evidence for its dependencies.
+
+API responses disable HTTP caching. Module and dependency data are keyed to
+the current default-branch tip; commit records remain keyed by commit hash.
 
 Commit history is read from Git across all commits on up to 10 branches. The
 graph API paginates results (250 commits per page by default); there is no
