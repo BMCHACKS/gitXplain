@@ -70,5 +70,5 @@
   --dashboard-brand-width: clamp(7rem, 8.3333vw, 10rem);
   --graph-tools-width: clamp(8.5rem, 9.4487vw, 11.3384rem);
   --graph-tools-height: clamp(2rem, 3.8972vh, 2.6306rem);
-  --commit-lane-gap: 220px;
+  --commit-lane-gap: 16px;
 }

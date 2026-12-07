@@ -2,10 +2,22 @@
   box-sizing: border-box;
 }
 
+input:-webkit-autofill,
+input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #ffffff inset;
+  -webkit-text-fill-color: #3E2C00;
+  transition: background-color 9999s ease-in-out 0s;
+}
+
 body {
   margin: 0;
   color: var(--color-ink);
   font-family: var(--font-body);
+}
+
+::selection {
+  background: var(--color-orange-wash);
+  color: var(--color-ink);
 }
 
 button,
@@ -292,6 +304,56 @@ input {
 
   .menu-panel {
     padding: var(--space-4);
+  }
+}
+
+.pointer-focus input:focus,
+.pointer-focus select:focus,
+.pointer-focus textarea:focus {
+  outline: 0;
+  box-shadow: none;
+}
+
+body.app {
+  cursor: url("../assets/theme-cursor.svg") 3 2, auto;
+}
+
+body.app button:not(:disabled),
+body.app a,
+body.app select,
+body.app [role="button"] {
+  cursor: url("../assets/theme-cursor.svg") 3 2, pointer;
+}
+
+body.app input,
+body.app textarea,
+body.app [contenteditable="true"] {
+  cursor: text;
+  caret-color: var(--color-orange);
+}
+
+body.app .commit-graph {
+  cursor: url("../assets/theme-cursor.svg") 3 2, grab;
+}
+
+body.app .commit-graph.is-panning,
+body.app .commit-graph.is-panning .commit-node {
+  cursor: url("../assets/theme-cursor.svg") 3 2, grabbing;
+}
+
+.canvas-cursor {
+  position: fixed;
+  z-index: 9999;
+  display: none;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .canvas-cursor {
+    display: block;
   }
 }
 

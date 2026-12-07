@@ -43,6 +43,88 @@ let graphDrag = null;
 let suppressGraphClick = false;
 let graphWheelDelta = 0;
 const graphPan = { x: 0, y: 0 };
+const cursorCanvas = document.querySelector("#canvas");
+const cursorContext = cursorCanvas.getContext("2d");
+const cursorMedia = window.matchMedia(
+  "(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)",
+);
+const cursorPoints = [];
+const cursorColor = getComputedStyle(document.documentElement)
+  .getPropertyValue("--color-orange")
+  .trim();
+let cursorPosition = null;
+let cursorFrame = 0;
+
+function resizeCursorCanvas() {
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  if (
+    cursorCanvas.width === Math.round(width * pixelRatio)
+    && cursorCanvas.height === Math.round(height * pixelRatio)
+  ) return;
+  cursorCanvas.width = Math.round(width * pixelRatio);
+  cursorCanvas.height = Math.round(height * pixelRatio);
+  cursorContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  if (cursorPosition && !cursorFrame) {
+    cursorFrame = requestAnimationFrame(drawCursorTrail);
+  }
+}
+
+function drawCursorTrail() {
+  cursorFrame = 0;
+  cursorContext.clearRect(0, 0, window.innerWidth, window.innerHeight);
+  if (!cursorPosition) return;
+  if (cursorPoints.length === 0) {
+    for (let index = 0; index < 16; index += 1) {
+      cursorPoints.push({ x: cursorPosition.x, y: cursorPosition.y });
+    }
+  }
+
+  cursorPoints[0].x = cursorPosition.x;
+  cursorPoints[0].y = cursorPosition.y;
+  let hasTrail = false;
+  for (let index = 1; index < cursorPoints.length; index += 1) {
+    const point = cursorPoints[index];
+    const previous = cursorPoints[index - 1];
+    const deltaX = previous.x - point.x;
+    const deltaY = previous.y - point.y;
+    if (Math.hypot(deltaX, deltaY) > 0.4) {
+      point.x += deltaX * 0.3;
+      point.y += deltaY * 0.3;
+      hasTrail = true;
+    } else {
+      point.x = previous.x;
+      point.y = previous.y;
+    }
+  }
+
+  cursorContext.lineCap = "round";
+  cursorContext.strokeStyle = cursorColor;
+  for (let index = 0; index < cursorPoints.length - 1; index += 1) {
+    const point = cursorPoints[index];
+    const nextPoint = cursorPoints[index + 1];
+    const fade = 1 - index / cursorPoints.length;
+    if (Math.hypot(point.x - nextPoint.x, point.y - nextPoint.y) < 0.15) continue;
+    cursorContext.globalAlpha = fade;
+    cursorContext.lineWidth = 1 + fade * 5;
+    cursorContext.beginPath();
+    cursorContext.moveTo(point.x, point.y);
+    cursorContext.lineTo(nextPoint.x, nextPoint.y);
+    cursorContext.stroke();
+  }
+  cursorContext.globalAlpha = 1;
+  if (hasTrail) cursorFrame = requestAnimationFrame(drawCursorTrail);
+}
+
+document.addEventListener("pointermove", (event) => {
+  if (!cursorMedia.matches || event.pointerType !== "mouse") return;
+  cursorPosition = { x: event.clientX, y: event.clientY };
+  if (!cursorFrame) cursorFrame = requestAnimationFrame(drawCursorTrail);
+});
+
+window.addEventListener("resize", resizeCursorCanvas);
+resizeCursorCanvas();
 
 document.addEventListener("pointerdown", () => {
   document.documentElement.classList.add("pointer-focus");
@@ -215,19 +297,23 @@ function renderCommitGraph(centerBranch = false) {
   const rootStyle = getComputedStyle(document.documentElement);
   const metric = (name) => Number.parseFloat(rootStyle.getPropertyValue(name));
   const laneGap = metric("--commit-lane-gap");
-  const rowHeight = 34;
+  const graphColumnWidth = (maxLane + 1) * laneGap;
+  const firstX = 24;
+  const hashX = firstX + graphColumnWidth + 8;
+  const subjectX = hashX + 56;
+  const rowHeight = 30;
   const scale = commitZoomScales[graphState.zoomIndex];
-  const branchName = graphState.branch || graphState.defaultBranch;
-  const branch = graphState.branches.find((item) => item.name === branchName);
-  const branchHead = graphState.commits.find((item) => item.hash === branch?.headHash)
-    || graphState.commits.find((item) => item.branches.includes(branchName));
-  const branchLane = positions.get(branchHead?.hash)?.lane ?? 0;
-  const firstX = Math.max(36, commitGraph.clientWidth / (2 * scale) - branchLane * laneGap);
   const firstY = Math.max(18, commitGraph.clientHeight / (2 * scale));
   const laneX = (lane) => firstX + lane * laneGap;
   const rowY = (row) => firstY + row * rowHeight;
-  const width = Math.max(720, firstX + maxLane * laneGap + 220);
+  const visibleWidth = commitGraph.clientWidth / scale;
+  const width = Math.max(720, visibleWidth, subjectX + 200);
   const height = firstY * 2 + (graphState.commits.length - 1) * rowHeight;
+  const fontSize = Number.parseFloat(rootStyle.fontSize);
+  const subjectLimit = Math.max(
+    0,
+    Math.floor((visibleWidth - subjectX - 16) / (fontSize * 0.5)),
+  );
   const svg = svgElement("svg", {
     width: Math.round(width * scale),
     height: Math.round(height * scale),
@@ -278,18 +364,20 @@ function renderCommitGraph(centerBranch = false) {
     }));
     const hashLabel = svgElement("text", {
       class: "commit-node__hash",
-      x: x + 13,
+      x: hashX,
       y: y + 4,
     });
     hashLabel.textContent = commit.hash.slice(0, 7);
     node.append(hashLabel);
     const subjectLabel = svgElement("text", {
       class: "commit-node__subject",
-      x: x + 76,
+      x: subjectX,
       y: y + 4,
     });
     const subject = commit.subject || "(no subject)";
-    subjectLabel.textContent = subject.length > 16 ? `${subject.slice(0, 13)}…` : subject;
+    subjectLabel.textContent = subject.length > subjectLimit
+      ? `${subject.slice(0, Math.max(0, subjectLimit - 1))}…`.slice(0, subjectLimit)
+      : subject;
     node.append(subjectLabel);
     const branchNames = branchHeads.get(commit.hash);
     if (branchNames?.length) {
