@@ -97,9 +97,97 @@ function updateChatControls() {
   }
 }
 
-function appendChatBubble(role, text) {
+function configureMarkdown() {
+  if (window.DOMPurify && !window.DOMPurify.__gitxplainConfigured) {
+    window.DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+      if (node.tagName === "A") {
+        const href = node.getAttribute("href") || "";
+        if (!/^https?:\/\//i.test(href) && !href.startsWith("#")) {
+          node.removeAttribute("href");
+        } else if (/^https?:\/\//i.test(href)) {
+          node.setAttribute("target", "_blank");
+          node.setAttribute("rel", "noopener noreferrer");
+        }
+      }
+    });
+    window.DOMPurify.__gitxplainConfigured = true;
+  }
+  if (window.marked && !window.marked.__gitxplainConfigured) {
+    window.marked.setOptions({
+      gfm: true,
+      breaks: true,
+    });
+    window.marked.__gitxplainConfigured = true;
+  }
+}
+
+function renderMarkdownInto(container, markdownText) {
+  configureMarkdown();
+  if (!window.marked || !window.DOMPurify) {
+    container.textContent = markdownText;
+    return;
+  }
+
+  const rawHtml = window.marked.parse(markdownText || "");
+  const cleanHtml = window.DOMPurify.sanitize(rawHtml, {
+    USE_PROFILES: { html: true },
+    ADD_ATTR: ["target", "rel"],
+  });
+  container.innerHTML = cleanHtml;
+
+  // Wrap tables for horizontal scrolling.
+  for (const table of container.querySelectorAll("table")) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "chat__table-wrap";
+    table.parentNode.insertBefore(wrapper, table);
+    wrapper.append(table);
+  }
+
+  // Highlight fenced code blocks and add copy buttons.
+  for (const pre of container.querySelectorAll("pre")) {
+    const code = pre.querySelector("code");
+    if (!code) continue;
+
+    const langClass = [...code.classList].find((cls) => cls.startsWith("language-"));
+    const lang = langClass ? langClass.slice("language-".length) : "";
+    if (window.hljs) {
+      if (lang && window.hljs.getLanguage(lang)) {
+        code.innerHTML = window.hljs.highlight(code.textContent, { language: lang }).value;
+      } else {
+        code.innerHTML = window.hljs.highlightAuto(code.textContent).value;
+      }
+      code.classList.add("hljs");
+    }
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "chat__code-block";
+    const header = document.createElement("div");
+    header.className = "chat__code-header";
+    const langLabel = document.createElement("span");
+    langLabel.textContent = lang || "code";
+    const copyButton = document.createElement("button");
+    copyButton.type = "button";
+    copyButton.className = "chat__code-copy";
+    copyButton.textContent = "Copy";
+    copyButton.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        copyButton.textContent = "Copied!";
+        setTimeout(() => { copyButton.textContent = "Copy"; }, 1500);
+      } catch {
+        copyButton.textContent = "Failed";
+        setTimeout(() => { copyButton.textContent = "Copy"; }, 1500);
+      }
+    });
+    header.append(langLabel, copyButton);
+    pre.parentNode.insertBefore(wrapper, pre);
+    wrapper.append(header, pre);
+  }
+}
+
+function appendChatBubble(role, text, { markdown = false, pending = false } = {}) {
   const bubble = document.createElement("div");
-  bubble.className = `chat__bubble chat__bubble--${role}`;
+  bubble.className = `chat__bubble chat__bubble--${role}${pending ? " chat__bubble--pending" : ""}`;
   if (role === "ai") {
     const mark = document.createElement("span");
     mark.className = "brand__chat-mark";
@@ -107,12 +195,19 @@ function appendChatBubble(role, text) {
     mark.textContent = "⌘";
     bubble.append(mark);
   }
-  const body = document.createElement("p");
-  body.textContent = text;
+  const body = document.createElement("div");
+  body.className = "chat__content";
+  if (markdown) {
+    renderMarkdownInto(body, text);
+  } else {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = text;
+    body.append(paragraph);
+  }
   bubble.append(body);
   chatMessages.append(bubble);
   chatMessages.scrollTop = chatMessages.scrollHeight;
-  return body;
+  return { bubble, body };
 }
 
 async function resetChat(repository) {
@@ -956,7 +1051,7 @@ chatForm.addEventListener("submit", async (event) => {
 
   chatInput.value = "";
   appendChatBubble("user", message);
-  const replyNode = appendChatBubble("ai", "Thinking…");
+  const { bubble: replyBubble, body: replyBody } = appendChatBubble("ai", "Thinking…", { pending: true });
   chatPending = true;
   updateChatControls();
 
@@ -976,13 +1071,17 @@ chatForm.addEventListener("submit", async (event) => {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not get a response.");
-    replyNode.textContent = result.reply;
+    replyBubble.classList.remove("chat__bubble--pending");
+    renderMarkdownInto(replyBody, result.reply);
     chatHistory.push(
       { role: "user", content: message },
       { role: "assistant", content: result.reply },
     );
   } catch (error) {
-    replyNode.textContent = `Unable to answer right now: ${error.message}`;
+    replyBubble.classList.remove("chat__bubble--pending");
+    const errParagraph = document.createElement("p");
+    errParagraph.textContent = `Unable to answer right now: ${error.message}`;
+    replyBody.replaceChildren(errParagraph);
   } finally {
     chatPending = false;
     updateChatControls();
