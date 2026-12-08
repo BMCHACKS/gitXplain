@@ -25,6 +25,30 @@ input {
   font: inherit;
 }
 
+button {
+  transition: translate 140ms ease;
+}
+
+button:not(:disabled):hover {
+  translate: 0 -2px;
+}
+
+button:not(:disabled):active {
+  translate: 0 1px;
+  transition-duration: 70ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+
+  button:not(:disabled):hover,
+  button:not(:disabled):active {
+    translate: none;
+  }
+}
+
 .app {
   min-height: 100vh;
   overflow: hidden;
@@ -113,9 +137,21 @@ input {
 }
 
 .brand__logo {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: auto;
+  transform: translateY(-50%);
+}
+
+.brand__logo-frame {
+  position: relative;
   display: block;
   width: min(100%, 42rem);
-  height: auto;
+  aspect-ratio: 5.2 / 1;
+  overflow: hidden;
   margin: 0 auto;
 }
 
@@ -1348,16 +1384,12 @@ body.app .commit-graph.is-panning .commit-node {
 }
 
 .brand__chat-mark {
-  display: grid;
+  display: block;
   width: 2.5rem;
+  height: 2.5rem;
   aspect-ratio: 1;
   flex: 0 0 auto;
-  place-items: center;
-  transform: rotate(45deg);
-  border-radius: 10px;
-  background: var(--color-orange);
-  color: var(--color-white);
-  font-size: 1.15rem;
+  object-fit: contain;
 }
 
 .chat__bottom {
@@ -1428,6 +1460,13 @@ body.app .commit-graph.is-panning .commit-node {
   border-radius: var(--radius-pill);
   background: var(--color-orange);
   font-size: var(--font-size-small);
+}
+
+.chat__repo-icon {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  object-fit: contain;
 }
 
 @media (max-width: 54rem) {

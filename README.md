@@ -1,3 +1,5 @@
+![gitxplain logo animation](frontend/assets/gitXplain_logo_animation_.webp)
+
 # GitXplain
 
 GitXplain is a local web app for exploring public GitHub repository history.

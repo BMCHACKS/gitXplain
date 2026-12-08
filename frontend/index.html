@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>gitXplain — Understand your repository</title>
+    <title>gitXplain - Understand your repository</title>
     <link rel="icon" href="assets/favicon.ico" sizes="any">
     <link rel="stylesheet" href="css/tokens.css">
     <link rel="stylesheet" href="vendor/highlight-github.min.css">
@@ -53,7 +53,9 @@
       <section class="landing__hero" aria-labelledby="brand-name">
         <div class="brand" aria-label="gitXplain">
           <h1 class="brand__name" id="brand-name">
-            <img class="brand__logo" src="assets/main_logo_transparent.png" alt="gitXplain">
+            <span class="brand__logo-frame">
+              <img class="brand__logo" src="assets/gitXplain_logo_animation_.webp" alt="gitXplain">
+            </span>
           </h1>
         </div>
 
@@ -168,7 +170,7 @@
       <aside class="chat" aria-label="Repository chat">
         <div class="chat__messages" id="chat-messages" aria-live="polite">
           <div class="chat__bubble chat__bubble--ai">
-            <span class="brand__chat-mark" aria-hidden="true">⌘</span>
+            <img class="brand__chat-mark" src="assets/chat_icon.png" alt="" aria-hidden="true">
             <p>Repository chat will be available when an AI provider is configured.</p>
           </div>
         </div>
@@ -179,7 +181,7 @@
             <button type="submit" aria-label="Send message" disabled>▲</button>
           </form>
           <button class="chat__repo" id="chat-repository" type="button">
-            <span aria-hidden="true">●</span>
+            <img class="chat__repo-icon" src="assets/github_icon.png" alt="" aria-hidden="true">
             <span id="repository-name">github.com/BMCHACKS/Cool_App</span>
           </button>
         </div>
