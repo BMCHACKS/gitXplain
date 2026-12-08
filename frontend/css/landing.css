@@ -816,10 +816,23 @@ body.app .commit-graph.is-panning .commit-node {
   border: var(--border-width) solid #aaa8ad;
   border-radius: var(--radius-panel);
   background: var(--color-white);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .chat__bubble--ai {
   align-items: flex-start;
+}
+
+.chat__bubble--user {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.chat__bubble--user p {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+  color: var(--color-white);
 }
 
 .brand__chat-mark {

@@ -7,6 +7,12 @@ import {
 } from "../git/clone.js";
 import { indexRepository } from "../git/index-repository.js";
 import { runGit } from "../git/commands.js";
+import { callLlm } from "../llm/client.js";
+import {
+  buildChatContext,
+  buildSystemPrompt,
+  trimConversationHistory,
+} from "../llm/context.js";
 
 const jobs = new Map();
 const MAX_ACTIVE_CLONES = 2;
@@ -361,6 +367,44 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
         viaFiles: JSON.parse(edge.viaFiles),
       }));
       response.json({ ...module, dependencies });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/:id/chat", async (request, response, next) => {
+    try {
+      const repository = findRepository(database, request.params.id);
+      const rawMessage = request.body?.message;
+      if (typeof rawMessage !== "string" || !rawMessage.trim()) {
+        throw new RepositoryError("INVALID_CHAT_REQUEST", "Enter a question before sending.", 400);
+      }
+      const message = rawMessage.trim();
+      if (message.length > 2000) {
+        throw new RepositoryError("INVALID_CHAT_REQUEST", "Chat messages are limited to 2000 characters.", 400);
+      }
+
+      const selection = request.body?.selection && typeof request.body.selection === "object"
+        ? request.body.selection
+        : {};
+      const contextText = await buildChatContext({
+        database,
+        repository,
+        repositoriesDirectory,
+        question: message,
+        selection,
+      });
+      const history = trimConversationHistory(request.body?.history);
+      const messages = [
+        { role: "system", content: buildSystemPrompt(contextText) },
+        ...history,
+        { role: "user", content: message },
+      ];
+      const result = await callLlm({ messages });
+      response.json({
+        reply: result.content,
+        model: result.model,
+      });
     } catch (error) {
       next(error);
     }

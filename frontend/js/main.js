@@ -12,6 +12,10 @@ const landing = document.querySelector(".landing");
 const siteHeader = document.querySelector(".site-header");
 const dashboard = document.querySelector(".dashboard");
 const chatRepositoryName = document.querySelector("#repository-name");
+const chatMessages = document.querySelector("#chat-messages");
+const chatForm = document.querySelector("#chat-form");
+const chatInput = document.querySelector("#chat-input");
+const chatSubmit = chatForm.querySelector("button[type='submit']");
 const repositorySummary = document.querySelector("#repository-summary");
 const syncStatus = document.querySelector("#sync-status");
 const refreshButton = document.querySelector("#refresh-repository");
@@ -58,6 +62,72 @@ let cursorPosition = null;
 let cursorFrame = 0;
 let currentRepository = null;
 let lastSyncedAt = null;
+let chatEnabled = false;
+let chatPending = false;
+let chatHistory = [];
+let selectedCommitHash = null;
+let selectedModuleId = null;
+
+async function checkChatAvailability() {
+  try {
+    const response = await fetch("/api/health");
+    if (!response.ok) return false;
+    const health = await response.json();
+    chatEnabled = Boolean(health.llmConfigured);
+    updateChatControls();
+    return chatEnabled;
+  } catch {
+    chatEnabled = false;
+    return false;
+  }
+}
+
+const chatAvailabilityPromise = checkChatAvailability();
+
+function updateChatControls() {
+  const ready = chatEnabled && Boolean(currentRepository) && !chatPending;
+  chatInput.disabled = !ready;
+  chatSubmit.disabled = !ready;
+  if (!chatEnabled) {
+    chatInput.placeholder = "Chat is not available yet";
+  } else if (!currentRepository) {
+    chatInput.placeholder = "Load a repository to start chatting";
+  } else {
+    chatInput.placeholder = "Ask about commits, diffs, or modules…";
+  }
+}
+
+function appendChatBubble(role, text) {
+  const bubble = document.createElement("div");
+  bubble.className = `chat__bubble chat__bubble--${role}`;
+  if (role === "ai") {
+    const mark = document.createElement("span");
+    mark.className = "brand__chat-mark";
+    mark.setAttribute("aria-hidden", "true");
+    mark.textContent = "⌘";
+    bubble.append(mark);
+  }
+  const body = document.createElement("p");
+  body.textContent = text;
+  bubble.append(body);
+  chatMessages.append(bubble);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+  return body;
+}
+
+async function resetChat(repository) {
+  chatHistory = [];
+  chatPending = false;
+  selectedCommitHash = null;
+  selectedModuleId = null;
+  await chatAvailabilityPromise;
+  chatMessages.replaceChildren();
+  const welcome = chatEnabled
+    ? `Ready to explain ${repository.owner}/${repository.name}. Ask about commits, diffs, modules, or select a node to focus.`
+    : "Repository chat will be available when an AI provider is configured.";
+  appendChatBubble("ai", welcome);
+  updateChatControls();
+}
 
 function resizeCursorCanvas() {
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
@@ -172,6 +242,8 @@ function showLoadError(message) {
 
 function closeDetails(panel) {
   panel.hidden = true;
+  if (panel.id === "commit-details") selectedCommitHash = null;
+  if (panel.id === "module-details") selectedModuleId = null;
 }
 
 function setDetails(panel, heading, metadata, body) {
@@ -214,6 +286,7 @@ function showRepository(repository, summary) {
 
   const repositoryPath = `${repository.owner}/${repository.name}`;
   chatRepositoryName.textContent = `github.com/${repositoryPath}`;
+  void resetChat(repository);
   const defaultBranchData = summary.branches.find(
     (branch) => branch.name === summary.defaultBranch,
   );
@@ -578,6 +651,7 @@ async function loadGraphPage(reset) {
 
 async function showCommitDetails(hash) {
   const panel = document.querySelector("#commit-details");
+  selectedCommitHash = hash;
   try {
     const response = await fetch(
       `/api/repos/${encodeURIComponent(graphState.id)}/commits/${encodeURIComponent(hash)}`,
@@ -718,6 +792,7 @@ async function loadModules() {
 
 async function showModuleDetails(moduleId) {
   const panel = document.querySelector("#module-details");
+  selectedModuleId = moduleId;
   try {
     const response = await fetch(
       `/api/repos/${encodeURIComponent(graphState.id)}/modules/${encodeURIComponent(moduleId)}`,
@@ -871,4 +946,47 @@ refreshButton.addEventListener("click", async () => {
       refreshButton.disabled = false;
     },
   });
+});
+
+chatForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!currentRepository || !chatEnabled || chatPending) return;
+  const message = chatInput.value.trim();
+  if (!message) return;
+
+  chatInput.value = "";
+  appendChatBubble("user", message);
+  const replyNode = appendChatBubble("ai", "Thinking…");
+  chatPending = true;
+  updateChatControls();
+
+  try {
+    const response = await fetch(`/api/repos/${encodeURIComponent(currentRepository.id)}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message,
+        history: chatHistory,
+        selection: {
+          ...(selectedCommitHash ? { commitHash: selectedCommitHash } : {}),
+          ...(selectedModuleId ? { moduleId: selectedModuleId } : {}),
+          ...(graphState.branch ? { branch: graphState.branch } : {}),
+        },
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not get a response.");
+    replyNode.textContent = result.reply;
+    chatHistory.push(
+      { role: "user", content: message },
+      { role: "assistant", content: result.reply },
+    );
+  } catch (error) {
+    replyNode.textContent = `Unable to answer right now: ${error.message}`;
+  } finally {
+    chatPending = false;
+    updateChatControls();
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+    chatInput.focus();
+  }
 });
