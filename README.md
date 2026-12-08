@@ -1,4 +1,4 @@
-![gitxplain logo animation](frontend\assets\gitXplain_logo_animation_.webp)
+![gitxplain logo animation](frontend/assets/gitXplain_logo_animation_.webp)
 
 # GitXplain
 
