@@ -27,6 +27,13 @@ app.get("/api/health", (_request, response) => {
   response.json({ status: "ok", llmConfigured: isLlmConfigured() });
 });
 app.use("/api/repos", createRepositoryRouter(path.join(dataDirectory, "repos"), database));
+app.use(
+  "/vendor/three",
+  express.static(path.join(projectRoot, "node_modules/three"), {
+    fallthrough: false,
+    maxAge: "1d",
+  }),
+);
 app.use(express.static(path.join(projectRoot, "frontend")));
 
 app.use((error, _request, response, _next) => {

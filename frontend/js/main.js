@@ -1,3 +1,6 @@
+import { assignLanes } from "./commit-layout.js";
+import { CommitGraph3D } from "./commit-graph-3d.js";
+
 const menuButton = document.querySelector(".menu-button");
 const menuPanel = document.querySelector(".menu-panel");
 const closeMenuButton = document.querySelector(".menu-panel__close");
@@ -22,6 +25,9 @@ const refreshButton = document.querySelector("#refresh-repository");
 const branchFilter = document.querySelector("#branch-filter");
 const commitSearch = document.querySelector("#commit-search");
 const commitGraph = document.querySelector("#commit-graph");
+const commitGraph3d = document.querySelector("#commit-graph-3d");
+const historyView2d = document.querySelector("#history-view-2d");
+const historyView3d = document.querySelector("#history-view-3d");
 const historyStatus = document.querySelector("#history-status");
 const dependencyGraph = document.querySelector("#dependency-graph");
 const dependencyStatus = document.querySelector("#dependency-status");
@@ -41,6 +47,7 @@ const graphState = {
   request: null,
   loading: false,
   zoomIndex: 2,
+  viewMode: "2d",
 };
 let cy = null;
 let dependencyBaseZoom = 1;
@@ -67,6 +74,12 @@ let chatPending = false;
 let chatHistory = [];
 let selectedCommitHash = null;
 let selectedModuleId = null;
+const commitExplorer3d = new CommitGraph3D(commitGraph3d, {
+  onSelectCommit: (hash) => void showCommitDetails(hash, { focus3d: false }),
+  onLoadMore: () => void loadGraphPage(false),
+  onClearSelection: () => clearCommitSelection(),
+});
+commitExplorer3d.setActive(false);
 
 async function checkChatAvailability() {
   try {
@@ -297,6 +310,7 @@ async function resetChat(repository) {
   chatPending = false;
   selectedCommitHash = null;
   selectedModuleId = null;
+  commitExplorer3d.setSelected(null);
   await chatAvailabilityPromise;
   chatMessages.replaceChildren();
   const welcome = chatEnabled
@@ -419,8 +433,67 @@ function showLoadError(message) {
 
 function closeDetails(panel) {
   panel.hidden = true;
-  if (panel.id === "commit-details") selectedCommitHash = null;
+  if (panel.id === "commit-details") clearCommitSelection({ closePanel: false });
   if (panel.id === "module-details") selectedModuleId = null;
+}
+
+function clearCommitSelection({ closePanel = true } = {}) {
+  selectedCommitHash = null;
+  commitExplorer3d.setSelected(null);
+  applyCommitSelectionStyles();
+  if (closePanel) {
+    const panel = document.querySelector("#commit-details");
+    if (panel) panel.hidden = true;
+  }
+}
+
+function getRelatedCommitHashes(hash) {
+  const related = new Set([hash]);
+  const commit = graphState.commits.find((item) => item.hash === hash);
+  if (!commit) return related;
+  for (const parent of commit.parents) related.add(parent);
+  for (const item of graphState.commits) {
+    if (item.parents.includes(hash)) related.add(item.hash);
+  }
+  return related;
+}
+
+function applyCommitSelectionStyles() {
+  const related = selectedCommitHash ? getRelatedCommitHashes(selectedCommitHash) : new Set();
+  for (const node of commitGraph.querySelectorAll(".commit-node")) {
+    const hash = node.dataset.hash;
+    node.classList.toggle("is-selected", hash === selectedCommitHash);
+    node.classList.toggle("is-related", related.has(hash) && hash !== selectedCommitHash);
+  }
+  for (const edge of commitGraph.querySelectorAll(".commit-edge")) {
+    const from = edge.dataset.from;
+    const to = edge.dataset.to;
+    const active = Boolean(
+      selectedCommitHash
+      && (
+        (from === selectedCommitHash && related.has(to))
+        || (to === selectedCommitHash && related.has(from))
+      ),
+    );
+    edge.classList.toggle("is-related", active);
+  }
+}
+
+function focusCommitInActiveView(hash) {
+  if (!hash) return;
+  if (graphState.viewMode === "3d") {
+    commitExplorer3d.setSelected(hash, { focus: true });
+    return;
+  }
+  const node = commitGraph.querySelector(`[data-hash="${hash}"]`);
+  if (!node) return;
+  const graphBounds = commitGraph.getBoundingClientRect();
+  const dotBounds = node.querySelector(".commit-node__dot")?.getBoundingClientRect();
+  if (!dotBounds) return;
+  graphPan.x += graphBounds.left + commitGraph.clientWidth / 2 - dotBounds.left - dotBounds.width / 2;
+  graphPan.y += graphBounds.top + commitGraph.clientHeight / 2 - dotBounds.top - dotBounds.height / 2;
+  applyGraphPan();
+  node.focus({ preventScroll: true });
 }
 
 function setDetails(panel, heading, metadata, body) {
@@ -526,33 +599,35 @@ function svgElement(name, attributes = {}) {
   return element;
 }
 
-function assignLanes(commits) {
-  const hashes = new Set(commits.map((commit) => commit.hash));
-  const activeHeads = [];
-  const positions = new Map();
-
-  commits.forEach((commit, row) => {
-    let lane = activeHeads.indexOf(commit.hash);
-    if (lane === -1) {
-      lane = activeHeads.indexOf(null);
-      if (lane === -1) lane = activeHeads.length;
-      activeHeads[lane] = commit.hash;
-    }
-    positions.set(commit.hash, { lane, row });
-    activeHeads[lane] = null;
-
-    for (const [parentIndex, parent] of commit.parents.entries()) {
-      if (!hashes.has(parent) || activeHeads.includes(parent)) continue;
-      if (parentIndex === 0) {
-        activeHeads[lane] = parent;
-      } else {
-        let parentLane = activeHeads.indexOf(null);
-        if (parentLane === -1) parentLane = activeHeads.length;
-        activeHeads[parentLane] = parent;
-      }
-    }
+function syncCommitExplorer3d() {
+  commitExplorer3d.setData({
+    commits: graphState.commits,
+    branches: graphState.branches,
+    total: graphState.total,
+    loading: graphState.loading,
+    query: graphState.query,
   });
-  return positions;
+  if (selectedCommitHash) commitExplorer3d.setSelected(selectedCommitHash);
+}
+
+function setHistoryViewMode(mode) {
+  graphState.viewMode = mode === "3d" ? "3d" : "2d";
+  const is3d = graphState.viewMode === "3d";
+  historyView2d.classList.toggle("is-active", !is3d);
+  historyView3d.classList.toggle("is-active", is3d);
+  historyView2d.setAttribute("aria-pressed", String(!is3d));
+  historyView3d.setAttribute("aria-pressed", String(is3d));
+  commitGraph.hidden = is3d;
+  commitExplorer3d.setActive(is3d);
+  if (is3d) {
+    syncCommitExplorer3d();
+    if (selectedCommitHash) {
+      commitExplorer3d.setSelected(selectedCommitHash, { focus: true });
+    }
+  } else {
+    renderCommitGraph();
+    if (selectedCommitHash) focusCommitInActiveView(selectedCommitHash);
+  }
 }
 
 function createMoreButton() {
@@ -628,6 +703,8 @@ function renderCommitGraph(centerBranch = false) {
       const path = svgElement("path", {
         class: `commit-edge commit-edge--lane-${branchIndex}`,
         d: `M ${x1} ${y1} C ${x1} ${midpoint}, ${x2} ${midpoint}, ${x2} ${y2}`,
+        "data-from": commit.hash,
+        "data-to": parentHash,
       });
       svg.append(path);
     }
@@ -695,7 +772,9 @@ function renderCommitGraph(centerBranch = false) {
 
   commitGraph.append(svg, createMoreButton());
   applyGraphPan();
+  applyCommitSelectionStyles();
   if (centerBranch) centerCommitGraph();
+  else if (selectedCommitHash) focusCommitInActiveView(selectedCommitHash);
 }
 
 function applyGraphPan() {
@@ -809,7 +888,11 @@ async function loadGraphPage(reset) {
     graphState.commits = reset
       ? result.commits
       : [...graphState.commits, ...result.commits];
-    renderCommitGraph(reset);
+    if (graphState.viewMode === "3d") {
+      syncCommitExplorer3d();
+    } else {
+      renderCommitGraph(reset);
+    }
     historyStatus.textContent =
       `Showing ${graphState.commits.length} of ${graphState.total} commits`;
   } catch (error) {
@@ -826,9 +909,12 @@ async function loadGraphPage(reset) {
   }
 }
 
-async function showCommitDetails(hash) {
+async function showCommitDetails(hash, { focus3d = graphState.viewMode === "3d" } = {}) {
   const panel = document.querySelector("#commit-details");
   selectedCommitHash = hash;
+  commitExplorer3d.setSelected(hash, { focus: focus3d });
+  applyCommitSelectionStyles();
+  if (graphState.viewMode === "2d") focusCommitInActiveView(hash);
   try {
     const response = await fetch(
       `/api/repos/${encodeURIComponent(graphState.id)}/commits/${encodeURIComponent(hash)}`,
@@ -840,9 +926,28 @@ async function showCommitDetails(hash) {
       commit.hash,
       `${commit.author || "Unknown author"} · ${date}`,
       `Branches: ${commit.branches.length ? commit.branches.join(", ") : "none"}`,
-      `Parents: ${commit.parents.length ? commit.parents.map((parent) => parent.slice(0, 12)).join(", ") : "none"}`,
     ];
     setDetails(panel, commit.subject || "(no subject)", metadata, commit.message);
+    const parentsRow = document.createElement("p");
+    parentsRow.className = "graph-details__parents";
+    parentsRow.append("Parents: ");
+    if (!commit.parents.length) {
+      parentsRow.append("none");
+    } else {
+      commit.parents.forEach((parent, index) => {
+        if (index) parentsRow.append(", ");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "graph-details__parent-link";
+        button.textContent = parent.slice(0, 12);
+        button.title = `Select parent ${parent.slice(0, 12)}`;
+        button.addEventListener("click", () => {
+          void showCommitDetails(parent, { focus3d: true });
+        });
+        parentsRow.append(button);
+      });
+    }
+    panel.querySelector(".graph-details__content")?.append(parentsRow);
   } catch (error) {
     setDetails(panel, "Commit details unavailable", [error.message], "");
   }
@@ -1007,6 +1112,7 @@ async function setCardFullscreen(card, isFullscreen) {
     if (isFullscreen) {
       await card.requestFullscreen();
       if (cy && card === dependencyCard) cy.resize();
+      if (card === historyCard && graphState.viewMode === "3d") commitExplorer3d.resize();
     } else if (document.fullscreenElement === card) {
       await document.exitFullscreen();
     }
@@ -1022,6 +1128,12 @@ function setCardZoom(card, nextIndex) {
   const index = Math.max(0, Math.min(zoomLevels.length - 1, nextIndex));
   card.dataset.zoomIndex = String(index);
   if (card === historyCard) {
+    if (graphState.viewMode === "3d") {
+      if (nextIndex > graphState.zoomIndex) commitExplorer3d.zoomIn();
+      else if (nextIndex < graphState.zoomIndex) commitExplorer3d.zoomOut();
+      graphState.zoomIndex = index;
+      return;
+    }
     graphState.zoomIndex = index;
     renderCommitGraph();
     return;
@@ -1033,6 +1145,9 @@ function setCardZoom(card, nextIndex) {
     });
   }
 }
+
+historyView2d.addEventListener("click", () => setHistoryViewMode("2d"));
+historyView3d.addEventListener("click", () => setHistoryViewMode("3d"));
 
 document.querySelectorAll(".graph-tools").forEach((toolbar) => {
   const card = toolbar.closest(".visual-card");
@@ -1048,8 +1163,14 @@ document.querySelectorAll(".graph-tools").forEach((toolbar) => {
     } else if (action === "zoom-out") {
       setCardZoom(card, currentIndex - 1);
     } else if (action === "reset") {
-      setCardZoom(card, 2);
-      if (card === historyCard) centerCommitGraph();
+      if (card === historyCard && graphState.viewMode === "3d") {
+        graphState.zoomIndex = 2;
+        card.dataset.zoomIndex = "2";
+        commitExplorer3d.resetView();
+      } else {
+        setCardZoom(card, 2);
+        if (card === historyCard) centerCommitGraph();
+      }
       if (card === dependencyCard && cy) cy.fit(undefined, 32);
       await setCardFullscreen(card, false);
     } else if (action === "fullscreen") {
@@ -1082,6 +1203,9 @@ document.addEventListener("fullscreenchange", () => {
       const status = card.querySelector(".visual-card__status");
       if (status) status.textContent = "";
       if (card === dependencyCard && cy) cy.resize();
+      if (card === historyCard && graphState.viewMode === "3d") commitExplorer3d.resize();
+    } else if (card === historyCard && graphState.viewMode === "3d") {
+      commitExplorer3d.resize();
     }
   });
 });

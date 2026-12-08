@@ -515,8 +515,39 @@ body.app .commit-graph.is-panning .commit-node {
   top: var(--space-4);
   left: var(--space-4);
   display: flex;
-  width: min(58%, 34rem);
+  width: min(68%, 40rem);
   gap: var(--space-2);
+}
+
+.history-view-toggle {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: 1fr 1fr;
+  overflow: hidden;
+  border: var(--form-border-width) solid rgb(250 75 43 / 42%);
+  border-radius: 0.625rem;
+  background: var(--color-white);
+}
+
+.history-view-toggle button {
+  min-width: 2.75rem;
+  height: var(--graph-tools-height);
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.history-view-toggle button + button {
+  border-left: var(--border-width) solid rgb(250 75 43 / 18%);
+}
+
+.history-view-toggle button.is-active {
+  background: rgb(250 75 43 / 12%);
+  color: var(--color-orange-deep);
 }
 
 .history-controls label {
@@ -563,6 +594,247 @@ body.app .commit-graph.is-panning .commit-node {
   user-select: none;
 }
 
+.commit-graph-3d {
+  position: absolute;
+  inset: 4.65rem 0.5rem 0.5rem;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 20% 15%, rgb(250 75 43 / 6%), transparent 42%),
+    radial-gradient(circle at 80% 90%, rgb(79 121 161 / 8%), transparent 40%),
+    var(--color-paper);
+  touch-action: none;
+  user-select: none;
+}
+
+.commit-graph-3d__hint {
+  position: absolute;
+  z-index: 2;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  margin: 0;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid rgb(48 37 29 / 10%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 88%);
+  color: var(--color-muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}
+
+.commit-graph-3d__hud {
+  position: absolute;
+  z-index: 3;
+  top: var(--space-3);
+  left: var(--space-3);
+  display: grid;
+  gap: var(--space-2);
+  width: min(18rem, calc(100% - 2rem));
+  pointer-events: none;
+}
+
+.commit-graph-3d__legend,
+.commit-graph-3d__playback {
+  pointer-events: auto;
+}
+
+.commit-graph-3d__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-height: 7.5rem;
+  overflow: auto;
+  padding: 0.45rem;
+  border: 1px solid rgb(48 37 29 / 10%);
+  border-radius: 0.75rem;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: 0 0.35rem 1rem rgb(48 37 29 / 8%);
+}
+
+.commit-graph-3d__legend-item {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.commit-graph-3d__legend-item:hover {
+  background: rgb(250 75 43 / 8%);
+}
+
+.commit-graph-3d__legend-item.is-active {
+  border-color: rgb(250 75 43 / 35%);
+  background: rgb(250 75 43 / 12%);
+  color: var(--color-orange-deep);
+}
+
+.commit-graph-3d__swatch {
+  flex: 0 0 auto;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--color-orange);
+}
+
+.commit-graph-3d__swatch--all {
+  background:
+    linear-gradient(135deg, var(--color-branch-1), var(--color-branch-2) 50%, var(--color-branch-3));
+}
+
+.commit-graph-3d__playback {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.45rem;
+  align-items: center;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid rgb(48 37 29 / 10%);
+  border-radius: 0.75rem;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: 0 0.35rem 1rem rgb(48 37 29 / 8%);
+}
+
+.commit-graph-3d__playback button {
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border: 1px solid rgb(250 75 43 / 35%);
+  border-radius: 999px;
+  background: var(--color-white);
+  color: var(--color-orange-deep);
+  font-size: 0.65rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.commit-graph-3d__playback button:hover {
+  background: rgb(250 75 43 / 10%);
+}
+
+.commit-graph-3d__playback input[type="range"] {
+  width: 100%;
+  accent-color: var(--color-orange);
+  cursor: pointer;
+}
+
+.commit-graph-3d__playback span {
+  min-width: 3.5rem;
+  color: var(--color-muted);
+  font-size: 0.68rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.commit-graph-3d[hidden] {
+  display: none;
+}
+
+.commit-graph-3d__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.commit-graph-3d__canvas:active {
+  cursor: grabbing;
+}
+
+.commit-graph-3d__labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.graph-more--3d {
+  z-index: 2;
+}
+
+.graph-empty--3d {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+.commit-label-3d {
+  padding: 0.15rem 0.45rem;
+  border: 1px solid rgb(48 37 29 / 12%);
+  border-radius: 0.4rem;
+  background: rgb(255 255 255 / 92%);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 0.7rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 0.25rem 0.75rem rgb(48 37 29 / 10%);
+  transform: translate(-50%, -100%);
+}
+
+.commit-label-3d--head {
+  color: var(--color-orange-deep);
+  font-weight: 600;
+}
+
+.commit-label-3d--merge {
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.commit-label-3d--hash {
+  padding: 0.1rem 0.35rem;
+  color: var(--color-muted);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.65rem;
+  background: rgb(255 255 255 / 82%);
+}
+
+.commit-label-3d--time {
+  padding: 0.1rem 0.4rem;
+  color: var(--color-muted);
+  font-size: 0.62rem;
+  letter-spacing: 0.01em;
+  background: rgb(255 255 255 / 78%);
+  transform: translate(-100%, -50%);
+}
+
+.commit-label-3d--hover {
+  position: absolute;
+  z-index: 3;
+  max-width: 18rem;
+  pointer-events: none;
+  transform: none;
+}
+
+.commit-label-3d--selected {
+  display: grid;
+  gap: 0.1rem;
+  max-width: 16rem;
+  white-space: normal;
+}
+
+.commit-label-3d--selected strong {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--color-orange-deep);
+}
+
+.commit-label-3d--selected span {
+  color: var(--color-ink);
+}
+
 .commit-graph::-webkit-scrollbar {
   display: none;
 }
@@ -586,6 +858,13 @@ body.app .commit-graph.is-panning .commit-node {
   fill: none;
   stroke-width: 2;
   opacity: 0.48;
+  transition: stroke-width 120ms ease, opacity 120ms ease;
+}
+
+.commit-edge.is-related {
+  stroke: var(--color-orange);
+  stroke-width: 2.75;
+  opacity: 1;
 }
 
 .commit-node {
@@ -595,11 +874,28 @@ body.app .commit-graph.is-panning .commit-node {
 .commit-node__dot {
   fill: var(--color-white);
   stroke-width: 2;
+  transition: fill 120ms ease, stroke-width 120ms ease;
 }
 
 .commit-node:focus-visible .commit-node__dot,
 .commit-node:hover .commit-node__dot {
   stroke-width: 4;
+}
+
+.commit-node.is-related .commit-node__dot {
+  fill: #ffe3db;
+  stroke-width: 3;
+}
+
+.commit-node.is-selected .commit-node__dot {
+  fill: var(--color-orange);
+  stroke: var(--color-orange-deep);
+  stroke-width: 3.5;
+}
+
+.commit-node.is-selected .commit-node__hash,
+.commit-node.is-selected .commit-node__subject {
+  font-weight: 700;
 }
 
 .commit-node__hash {
@@ -756,6 +1052,28 @@ body.app .commit-graph.is-panning .commit-node {
   color: var(--color-muted);
   font-size: var(--font-size-small);
   overflow-wrap: anywhere;
+}
+
+.graph-details__parents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.35rem;
+  align-items: center;
+}
+
+.graph-details__parent-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-orange-deep);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+  cursor: pointer;
+}
+
+.graph-details__parent-link:hover {
+  color: var(--color-ink);
 }
 
 .graph-details__content pre {
@@ -1167,12 +1485,19 @@ body.app .commit-graph.is-panning .commit-node {
   .history-controls {
     right: 9.5rem;
     width: auto;
+    flex-wrap: wrap;
   }
 
   .history-controls select,
   .history-controls input {
     padding-right: var(--space-2);
     padding-left: var(--space-2);
+    font-size: 0.75rem;
+  }
+
+  .history-view-toggle button {
+    min-width: 2.25rem;
+    padding: 0 var(--space-2);
     font-size: 0.75rem;
   }
 

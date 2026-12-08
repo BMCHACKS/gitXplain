@@ -12,6 +12,14 @@
     <script src="vendor/marked.min.js"></script>
     <script src="vendor/purify.min.js"></script>
     <script src="vendor/highlight.min.js"></script>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/vendor/three/build/three.module.js",
+          "three/addons/": "/vendor/three/examples/jsm/"
+        }
+      }
+    </script>
     <script type="module" src="js/main.js"></script>
   </head>
   <body class="app">
@@ -98,6 +106,10 @@
               <span class="visually-hidden">Search commits</span>
               <input id="commit-search" type="search" placeholder="Search commits" maxlength="200">
             </label>
+            <div class="history-view-toggle" role="group" aria-label="Commit history view mode">
+              <button type="button" id="history-view-2d" class="is-active" aria-pressed="true">2D</button>
+              <button type="button" id="history-view-3d" aria-pressed="false">3D</button>
+            </div>
           </div>
           <div class="graph-tools" role="group" aria-label="Commit history navigation">
             <button type="button" data-graph-action="zoom-in" aria-label="Zoom in">
@@ -116,6 +128,7 @@
           <p class="history-meta" id="repository-summary"></p>
           <p class="visual-card__status" id="history-status" role="status" aria-live="polite"></p>
           <div class="commit-graph" id="commit-graph" aria-label="Commit history graph"></div>
+          <div class="commit-graph-3d" id="commit-graph-3d" aria-label="3D commit history explorer" hidden></div>
           <section class="graph-details" id="commit-details" aria-live="polite" hidden>
             <button type="button" class="graph-details__close" aria-label="Close commit details">×</button>
             <div class="graph-details__content"></div>
