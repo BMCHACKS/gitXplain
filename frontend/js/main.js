@@ -284,10 +284,11 @@ function appendChatBubble(role, text, { markdown = false, pending = false } = {}
   const bubble = document.createElement("div");
   bubble.className = `chat__bubble chat__bubble--${role}${pending ? " chat__bubble--pending" : ""}`;
   if (role === "ai") {
-    const mark = document.createElement("span");
+    const mark = document.createElement("img");
     mark.className = "brand__chat-mark";
+    mark.src = "assets/chat_icon.png";
+    mark.alt = "";
     mark.setAttribute("aria-hidden", "true");
-    mark.textContent = "⌘";
     bubble.append(mark);
   }
   const body = document.createElement("div");
