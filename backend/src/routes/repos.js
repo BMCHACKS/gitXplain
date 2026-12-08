@@ -13,6 +13,7 @@ import {
   buildSystemPrompt,
   trimConversationHistory,
 } from "../llm/context.js";
+import { resolveRepositoryReferences } from "../llm/references.js";
 
 const jobs = new Map();
 const MAX_ACTIVE_CLONES = 2;
@@ -401,9 +402,11 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
         { role: "user", content: message },
       ];
       const result = await callLlm({ messages });
+      const references = resolveRepositoryReferences(database, repository, result.content);
       response.json({
         reply: result.content,
         model: result.model,
+        references,
       });
     } catch (error) {
       next(error);

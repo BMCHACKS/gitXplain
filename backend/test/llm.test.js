@@ -12,6 +12,7 @@ import {
   buildSystemPrompt,
   trimConversationHistory,
 } from "../src/llm/context.js";
+import { resolveRepositoryReferences } from "../src/llm/references.js";
 
 test("callLlm handles success, model override, and error statuses", async () => {
   const result = await callLlm({
@@ -142,6 +143,58 @@ test("buildChatContext dynamically retrieves commit diffs, module dependencies, 
     assert.match(prompt, /Commit info/);
     assert.match(prompt, /Cite exact short commit hashes/);
     assert.match(prompt, /explicitly state what is missing/);
+
+    database.close();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("resolveRepositoryReferences verifies commit hashes and rejects fabricated or ambiguous ones", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "gitxplain-refs-"));
+  const dbPath = path.join(root, "gitxplain.sqlite");
+  try {
+    const database = createDatabase(dbPath);
+    const repoId = "b".repeat(32);
+    const commitA = "1234567" + "a".repeat(33);
+    const commitB = "1234567" + "b".repeat(33);
+    const commitC = "abcdef0" + "c".repeat(33);
+
+    database.prepare(`
+      INSERT INTO repositories (id, owner, name, url, default_branch, default_branch_hash, repository_bytes, indexed_at)
+      VALUES (?, 'octo', 'demo', 'https://github.com/octo/demo', 'main', ?, 1024, '2026-01-01T00:00:00Z')
+    `).run(repoId, commitC);
+    const insertCommit = database.prepare(`
+      INSERT INTO commits (repository_id, hash, author, committed_at, subject, graph_order)
+      VALUES (?, ?, 'Tester', 1700000000, ?, ?)
+    `);
+    insertCommit.run(repoId, commitA, "First ambiguous", 0);
+    insertCommit.run(repoId, commitB, "Second ambiguous", 1);
+    insertCommit.run(repoId, commitC, "Unique commit", 2);
+
+    const repo = database.prepare("SELECT * FROM repositories WHERE id = ?").get(repoId);
+    const refs = resolveRepositoryReferences(
+      database,
+      repo,
+      `Check abcdef0, full ${commitA}, ambiguous 1234567, and fake deadbeef.`,
+    );
+
+    assert.equal(refs.commits.abcdef0?.shortHash, "abcdef0");
+    assert.equal(refs.commits.abcdef0?.hash, commitC);
+    assert.equal(refs.commits.abcdef0?.url, `https://github.com/octo/demo/commit/${commitC}`);
+
+    assert.equal(refs.commits[commitA]?.shortHash, commitA.slice(0, 7));
+    assert.equal(refs.commits[commitA]?.url, `https://github.com/octo/demo/commit/${commitA}`);
+
+    assert.equal(refs.commits["1234567"], undefined);
+    assert.equal(refs.commits.deadbeef, undefined);
+
+    const badRepoRefs = resolveRepositoryReferences(
+      database,
+      { ...repo, url: "https://evil.example.com/octo/demo" },
+      "Check abcdef0",
+    );
+    assert.deepEqual(badRepoRefs.commits, {});
 
     database.close();
   } finally {

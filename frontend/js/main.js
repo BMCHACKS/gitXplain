@@ -121,7 +121,87 @@ function configureMarkdown() {
   }
 }
 
-function renderMarkdownInto(container, markdownText) {
+function createCommitRefLink(ref) {
+  if (!ref?.url || !ref?.shortHash || !/^https:\/\/github\.com\//i.test(ref.url)) {
+    return null;
+  }
+  const link = document.createElement("a");
+  link.className = "chat__ref chat__ref--commit";
+  link.href = ref.url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.title = ref.subject
+    ? `Open commit ${ref.hash.slice(0, 12)} on GitHub: ${ref.subject}`
+    : `Open commit ${ref.hash.slice(0, 12)} on GitHub`;
+  link.textContent = ref.shortHash;
+  return link;
+}
+
+function linkifyRepositoryReferences(container, references = {}) {
+  const commitRefs = references?.commits;
+  if (!commitRefs || typeof commitRefs !== "object" || Object.keys(commitRefs).length === 0) {
+    return;
+  }
+
+  for (const code of [...container.querySelectorAll("code")]) {
+    if (code.closest("pre") || code.closest("a")) continue;
+    const key = code.textContent.trim().toLowerCase();
+    const ref = commitRefs[key];
+    const link = ref ? createCommitRefLink(ref) : null;
+    if (link) code.replaceWith(link);
+  }
+
+  for (const anchor of [...container.querySelectorAll("a")]) {
+    const key = anchor.textContent.trim().toLowerCase();
+    const ref = commitRefs[key];
+    if (!ref || !/^https:\/\/github\.com\//i.test(ref.url)) continue;
+    anchor.href = ref.url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.classList.add("chat__ref", "chat__ref--commit");
+    anchor.textContent = ref.shortHash;
+  }
+
+  const textNodes = [];
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let current = walker.nextNode();
+  while (current) {
+    if (!current.parentElement?.closest("a, code, pre, button, script, style")) {
+      textNodes.push(current);
+    }
+    current = walker.nextNode();
+  }
+
+  const hashPattern = /\b([a-f0-9]{7,40})\b/gi;
+  for (const node of textNodes) {
+    const text = node.nodeValue;
+    if (!text) continue;
+    hashPattern.lastIndex = 0;
+    let lastIndex = 0;
+    let changed = false;
+    const fragment = document.createDocumentFragment();
+    for (const match of text.matchAll(hashPattern)) {
+      const token = match[1];
+      const ref = commitRefs[token.toLowerCase()];
+      const link = ref ? createCommitRefLink(ref) : null;
+      if (!link) continue;
+      changed = true;
+      if (match.index > lastIndex) {
+        fragment.append(text.slice(lastIndex, match.index));
+      }
+      fragment.append(link);
+      lastIndex = match.index + token.length;
+    }
+    if (changed) {
+      if (lastIndex < text.length) {
+        fragment.append(text.slice(lastIndex));
+      }
+      node.replaceWith(fragment);
+    }
+  }
+}
+
+function renderMarkdownInto(container, markdownText, references = {}) {
   configureMarkdown();
   if (!window.marked || !window.DOMPurify) {
     container.textContent = markdownText;
@@ -183,6 +263,8 @@ function renderMarkdownInto(container, markdownText) {
     pre.parentNode.insertBefore(wrapper, pre);
     wrapper.append(header, pre);
   }
+
+  linkifyRepositoryReferences(container, references);
 }
 
 function appendChatBubble(role, text, { markdown = false, pending = false } = {}) {
@@ -1072,7 +1154,7 @@ chatForm.addEventListener("submit", async (event) => {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not get a response.");
     replyBubble.classList.remove("chat__bubble--pending");
-    renderMarkdownInto(replyBody, result.reply);
+    renderMarkdownInto(replyBody, result.reply, result.references);
     chatHistory.push(
       { role: "user", content: message },
       { role: "assistant", content: result.reply },

@@ -890,6 +890,26 @@ body.app .commit-graph.is-panning .commit-node {
   color: var(--color-focus);
 }
 
+.chat__content a.chat__ref--commit {
+  display: inline-block;
+  padding: 0.08em 0.42em;
+  border: 1px solid #f0c2b8;
+  border-radius: 0.4rem;
+  background: #fff5f2;
+  color: var(--color-orange-deep);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.chat__content a.chat__ref--commit:hover {
+  border-color: var(--color-orange);
+  background: var(--color-orange);
+  color: var(--color-white);
+}
+
 .chat__content :not(pre) > code {
   padding: 0.12em 0.38em;
   border-radius: 0.35rem;
