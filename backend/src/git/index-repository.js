@@ -2,7 +2,7 @@ import path from "node:path";
 import { runGit } from "./commands.js";
 import { analyzeModules } from "./modules.js";
 
-const COMMIT_LOG_FORMAT = "%H%x00%P%x00%an%x00%ct%x00%s";
+const COMMIT_LOG_FORMAT = "%H%x00%P%x00%an%x00%ae%x00%ct%x00%s";
 
 async function collectHistory(repositoryPath, summary, configPath) {
   const commits = new Map();
@@ -23,7 +23,7 @@ async function collectHistory(repositoryPath, summary, configPath) {
     ], { configPath });
 
     for (const record of stdout.split(/\r?\n/).filter(Boolean)) {
-      const [hash, parentList, author, timestamp, subject] = record.split("\0");
+      const [hash, parentList, author, authorEmail, timestamp, subject] = record.split("\0");
       if (
         !/^[a-f0-9]{40,64}$/i.test(hash || "")
         || !/^\d+$/.test(timestamp || "")
@@ -38,6 +38,7 @@ async function collectHistory(repositoryPath, summary, configPath) {
           hash,
           parents,
           author,
+          authorEmail,
           committedAt: Number(timestamp),
           subject,
         });
@@ -98,8 +99,9 @@ export async function indexRepository(database, repository, repositoriesDirector
     "INSERT INTO branches (repository_id, name, commit_count, head_hash) VALUES (?, ?, ?, ?)",
   );
   const insertCommit = database.prepare(`
-    INSERT INTO commits (repository_id, hash, author, committed_at, subject, graph_order)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO commits
+      (repository_id, hash, author, author_email, committed_at, subject, graph_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
   const insertParent = database.prepare(`
     INSERT INTO commit_parents (repository_id, commit_hash, parent_hash, position)
@@ -141,6 +143,7 @@ export async function indexRepository(database, repository, repositoriesDirector
         repository.id,
         commit.hash,
         commit.author || "",
+        commit.authorEmail || "",
         commit.committedAt,
         commit.subject || "",
         commit.graphOrder,

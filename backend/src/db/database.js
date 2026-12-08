@@ -29,6 +29,7 @@ export function createDatabase(filename) {
       repository_id TEXT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
       hash TEXT NOT NULL,
       author TEXT NOT NULL,
+      author_email TEXT NOT NULL DEFAULT '',
       committed_at INTEGER NOT NULL,
       subject TEXT NOT NULL,
       graph_order INTEGER NOT NULL,
@@ -82,6 +83,10 @@ export function createDatabase(filename) {
   const branchColumns = database.pragma("table_info(branches)");
   if (!branchColumns.some((column) => column.name === "head_hash")) {
     database.exec("ALTER TABLE branches ADD COLUMN head_hash TEXT NOT NULL DEFAULT ''");
+  }
+  const commitColumns = database.pragma("table_info(commits)");
+  if (!commitColumns.some((column) => column.name === "author_email")) {
+    database.exec("ALTER TABLE commits ADD COLUMN author_email TEXT NOT NULL DEFAULT ''");
   }
   for (const [table, column] of [
     ["repositories", "default_branch_hash"],

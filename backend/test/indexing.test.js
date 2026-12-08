@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import express from "express";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createDatabase } from "../src/db/database.js";
+import { getRepositoryInsights } from "../src/db/insights.js";
+import { createRepositoryRouter } from "../src/routes/repos.js";
 import { cloneRepository } from "../src/git/clone.js";
 import { indexRepository } from "../src/git/index-repository.js";
 import { analyzeModules } from "../src/git/modules.js";
@@ -99,6 +102,10 @@ test("indexes Git parents and default-branch module import evidence", async () =
     assert.equal(analysis.commitCount, 4);
     assert.equal(analysis.moduleCount, 2);
     assert.ok(analysis.dependencyCount >= 1);
+    assert.equal(database.prepare(`
+      SELECT author_email FROM commits
+      WHERE repository_id = ? AND subject = 'initial source'
+    `).get(repositoryId).author_email, "test@example.com");
     const merge = database.prepare(`
       SELECT hash FROM commits WHERE repository_id = ? AND subject = 'merge feature'
     `).get(repositoryId);
@@ -143,6 +150,53 @@ test("indexes Git parents and default-branch module import evidence", async () =
       SELECT default_branch_hash FROM dependencies
       WHERE repository_id = ? AND source_id = 'api' AND target_id = 'core'
     `).get(repositoryId).default_branch_hash, merge.hash);
+    const repositoryRecord = database.prepare(
+      "SELECT * FROM repositories WHERE id = ?",
+    ).get(repositoryId);
+    const insights = getRepositoryInsights(database, repositoryRecord);
+    assert.equal(insights.summary.totalCommits, 4);
+    assert.equal(insights.summary.contributorCount, 1);
+    assert.equal(insights.summary.branchCount, 2);
+    assert.equal(insights.summary.moduleCount, 2);
+    assert.ok(insights.summary.dependencyCount >= 1);
+    assert.equal(
+      insights.dailyActivity.reduce((total, day) => total + day.commitCount, 0),
+      4,
+    );
+    assert.equal(new Date(`${insights.activityWindowStart}T00:00:00Z`).getUTCDay(), 0);
+    assert.ok(insights.dailyActivity.every(({ day }) =>
+      day >= insights.activityWindowStart && day <= insights.activityWindowEnd,
+    ));
+    const app = express();
+    app.use("/api/repos", createRepositoryRouter(repositoriesDirectory, database));
+    const server = app.listen(0, "127.0.0.1");
+    try {
+      await new Promise((resolve) => server.once("listening", resolve));
+      const { port } = server.address();
+      const graphQuery = new URLSearchParams({ limit: "1" });
+      const graphResponse = await fetch(
+        `http://127.0.0.1:${port}/api/repos/${repositoryId}/graph?${graphQuery}`,
+      );
+      const graphResult = await graphResponse.json();
+      assert.equal(graphResponse.status, 200);
+      assert.equal(graphResult.total, 4);
+      assert.equal(graphResult.commits[0].authorEmail, "test@example.com");
+      const moduleResponse = await fetch(
+        `http://127.0.0.1:${port}/api/repos/${repositoryId}/modules/api`,
+      );
+      const moduleResult = await moduleResponse.json();
+      assert.equal(moduleResponse.status, 200);
+      assert.deepEqual(moduleResult.files, [
+        "src/api/Api.java",
+        "src/api/feature.ts",
+        "src/api/index.js",
+        "src/api/task.py",
+      ]);
+    } finally {
+      await new Promise((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
   } finally {
     database.close();
     await rm(directory, { recursive: true, force: true });

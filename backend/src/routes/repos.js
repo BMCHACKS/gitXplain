@@ -1,12 +1,14 @@
 import { Router } from "express";
 import path from "node:path";
 import { RepositoryError } from "../git/errors.js";
+import { getRepositoryInsights } from "../db/insights.js";
 import {
   cloneRepository,
   parseRepositoryUrl,
 } from "../git/clone.js";
 import { indexRepository } from "../git/index-repository.js";
 import { runGit } from "../git/commands.js";
+import { listModuleFiles } from "../git/modules.js";
 import { callLlm } from "../llm/client.js";
 import {
   buildChatContext,
@@ -111,7 +113,12 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
       }
     }, cachedRepository)
       .then(async (summary) => {
-        const analysis = summary.cacheHit
+        const authorsNeedIndexing = summary.cacheHit && database.prepare(`
+          SELECT 1 FROM commits
+          WHERE repository_id = ? AND author_email = ''
+          LIMIT 1
+        `).get(repository.id);
+        const analysis = summary.cacheHit && !authorsNeedIndexing
           ? { indexedAt: summary.lastSyncedAt }
           : await indexRepository(database, repository, repositoriesDirectory, summary);
         if (job.status !== "complete") {
@@ -183,6 +190,15 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
     }
   });
 
+  router.get("/:id/insights", (request, response, next) => {
+    try {
+      const repository = findRepository(database, request.params.id);
+      response.json(getRepositoryInsights(database, repository));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get("/:id/graph", (request, response, next) => {
     try {
       const repository = findRepository(database, request.params.id);
@@ -228,7 +244,8 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
         `SELECT COUNT(*) AS count FROM commits c WHERE ${where}`,
       ).get(...parameters).count;
       const commits = database.prepare(`
-        SELECT c.hash, c.author, c.committed_at AS committedAt, c.subject
+        SELECT c.hash, c.author, c.author_email AS authorEmail,
+               c.committed_at AS committedAt, c.subject
         FROM commits c
         WHERE ${where}
         ORDER BY c.graph_order, c.hash
@@ -285,7 +302,8 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
         throw new RepositoryError("INVALID_COMMIT", "Invalid commit hash.", 400);
       }
       const commit = database.prepare(`
-        SELECT hash, author, committed_at AS committedAt, subject
+        SELECT hash, author, author_email AS authorEmail,
+               committed_at AS committedAt, subject
         FROM commits WHERE repository_id = ? AND hash = ?
       `).get(repository.id, hash);
       if (!commit) {
@@ -344,7 +362,7 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
     }
   });
 
-  router.get("/:id/modules/:moduleId", (request, response, next) => {
+  router.get("/:id/modules/:moduleId", async (request, response, next) => {
     try {
       const repository = findRepository(database, request.params.id);
       const module = database.prepare(`
@@ -367,7 +385,13 @@ export function createRepositoryRouter(repositoriesDirectory, database) {
         target: edge.target,
         viaFiles: JSON.parse(edge.viaFiles),
       }));
-      response.json({ ...module, dependencies });
+      const files = await listModuleFiles(
+        path.join(repositoriesDirectory, repository.id),
+        repository.default_branch_hash,
+        module.id,
+        path.resolve(repositoriesDirectory, "..", ".gitxplain-empty-config"),
+      );
+      response.json({ ...module, dependencies, files });
     } catch (error) {
       next(error);
     }

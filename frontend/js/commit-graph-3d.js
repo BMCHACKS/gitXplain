@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import { assignLanes, colorForLane } from "./commit-layout.js";
+import { createAuthorAvatar } from "./avatar.js";
 
 const LANE_GAP = 4.5;
 const ROW_GAP = 2.8;
@@ -410,7 +411,11 @@ export class CommitGraph3D {
     allButton.type = "button";
     allButton.className = `commit-graph-3d__legend-item${this.isolatedBranch === null ? " is-active" : ""}`;
     allButton.dataset.branch = "";
-    allButton.innerHTML = `<span class="commit-graph-3d__swatch commit-graph-3d__swatch--all"></span><span>All</span>`;
+    const allSwatch = document.createElement("span");
+    allSwatch.className = "commit-graph-3d__swatch commit-graph-3d__swatch--all";
+    const allLabel = document.createElement("span");
+    allLabel.textContent = "All";
+    allButton.append(allSwatch, allLabel);
     allButton.addEventListener("click", () => this.setIsolatedBranch(null));
     this.legend.append(allButton);
 
@@ -423,7 +428,12 @@ export class CommitGraph3D {
       button.dataset.lane = String(lane);
       button.title = name;
       const label = name.length > 14 ? `${name.slice(0, 12)}…` : name;
-      button.innerHTML = `<span class="commit-graph-3d__swatch" style="background:${colorForLane(lane)}"></span><span>${label}</span>`;
+      const swatch = document.createElement("span");
+      swatch.className = "commit-graph-3d__swatch";
+      swatch.style.backgroundColor = colorForLane(lane);
+      const labelElement = document.createElement("span");
+      labelElement.textContent = label;
+      button.append(swatch, labelElement);
       button.addEventListener("click", () => {
         this.setIsolatedBranch(this.isolatedBranch === name ? null : name);
       });
@@ -710,7 +720,21 @@ export class CommitGraph3D {
     element.className = "commit-label-3d commit-label-3d--selected";
     const subject = commit.subject || "(no subject)";
     const shortSubject = subject.length > 42 ? `${subject.slice(0, 39)}…` : subject;
-    element.innerHTML = `<strong>${commit.hash.slice(0, 7)}</strong><span>${shortSubject}</span>`;
+    const hash = document.createElement("strong");
+    hash.textContent = commit.hash.slice(0, 7);
+    const author = document.createElement("div");
+    author.className = "commit-label-3d__author";
+    author.append(createAuthorAvatar({
+      name: commit.author,
+      email: commit.authorEmail,
+      className: "author-avatar--3d",
+    }));
+    const authorName = document.createElement("span");
+    authorName.textContent = commit.author || "Unknown author";
+    author.append(authorName);
+    const subjectLabel = document.createElement("span");
+    subjectLabel.textContent = shortSubject;
+    element.append(hash, author, subjectLabel);
     const label = new CSS2DObject(element);
     label.position.set(0, 2.05, 0);
     label.name = "selection-label";

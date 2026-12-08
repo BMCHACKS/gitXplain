@@ -1,9 +1,11 @@
 import { assignLanes } from "./commit-layout.js";
 import { CommitGraph3D } from "./commit-graph-3d.js";
+import { createAuthorAvatar } from "./avatar.js";
 
 const menuButton = document.querySelector(".menu-button");
 const menuPanel = document.querySelector(".menu-panel");
 const closeMenuButton = document.querySelector(".menu-panel__close");
+const menuHistoryButton = document.querySelector("#menu-view-repository-history");
 const repositoryForm = document.querySelector(".repository-form");
 const repositoryInput = document.querySelector(".repository-form__input");
 const submitButton = document.querySelector(".repository-form__submit");
@@ -14,6 +16,7 @@ const progressBar = document.querySelector("#progress-bar");
 const landing = document.querySelector(".landing");
 const siteHeader = document.querySelector(".site-header");
 const dashboard = document.querySelector(".dashboard");
+const dashboardLeft = document.querySelector(".dashboard__left");
 const chatRepositoryName = document.querySelector("#repository-name");
 const chatMessages = document.querySelector("#chat-messages");
 const chatForm = document.querySelector("#chat-form");
@@ -22,6 +25,24 @@ const chatSubmit = chatForm.querySelector("button[type='submit']");
 const repositorySummary = document.querySelector("#repository-summary");
 const syncStatus = document.querySelector("#sync-status");
 const refreshButton = document.querySelector("#refresh-repository");
+const repositoryHistoryDialog = document.querySelector("#repository-history");
+const repositoryHistoryButton = document.querySelector("#view-repository-history");
+const repositoryHistoryClose = document.querySelector("#close-repository-history");
+const repositoryHistoryList = document.querySelector("#repository-history-list");
+const repositoryHistoryStatus = document.querySelector("#repository-history-status");
+const repositoryInsightsButton = document.querySelector("#view-repository-insights");
+const repositoryInsights = document.querySelector("#repository-insights");
+const returnToVisualizationsButton = document.querySelector("#return-to-visualizations");
+const insightsStatus = document.querySelector("#insights-status");
+const insightsTitle = document.querySelector("#insights-title");
+const insightsDescription = document.querySelector("#insights-description");
+const insightsMetrics = document.querySelector("#insights-metrics");
+const insightsActivity = document.querySelector("#insights-activity");
+const insightsActivityTotal = document.querySelector("#insights-activity-total");
+const insightsContributors = document.querySelector("#insights-contributors");
+const insightsBranches = document.querySelector("#insights-branches");
+const insightsModules = document.querySelector("#insights-modules");
+const insightsLanguages = document.querySelector("#insights-languages");
 const branchFilter = document.querySelector("#branch-filter");
 const commitSearch = document.querySelector("#commit-search");
 const commitGraph = document.querySelector("#commit-graph");
@@ -69,11 +90,15 @@ let cursorPosition = null;
 let cursorFrame = 0;
 let currentRepository = null;
 let lastSyncedAt = null;
+let insightsRequest = null;
+let insightsLoaded = false;
+let repositoryHistoryReturnFocus = null;
 let chatEnabled = false;
 let chatPending = false;
 let chatHistory = [];
 let selectedCommitHash = null;
 let selectedModuleId = null;
+let nextModuleFileNodeId = 0;
 const commitExplorer3d = new CommitGraph3D(commitGraph3d, {
   onSelectCommit: (hash) => void showCommitDetails(hash, { focus3d: false }),
   onLoadMore: () => void loadGraphPage(false),
@@ -412,6 +437,10 @@ function setMenuOpen(isOpen) {
 
 menuButton.addEventListener("click", () => setMenuOpen(menuPanel.hidden));
 closeMenuButton.addEventListener("click", () => setMenuOpen(false));
+menuHistoryButton.addEventListener("click", () => {
+  setMenuOpen(false);
+  openRepositoryHistory(menuButton);
+});
 menuPanel.addEventListener("click", (event) => {
   if (event.target === menuPanel) setMenuOpen(false);
 });
@@ -514,15 +543,158 @@ function setDetails(panel, heading, metadata, body) {
     message.textContent = body;
     content.append(message);
   }
+  showDetailsPanel(panel);
+}
+
+function renderModuleDetails(panel, module, evidence) {
+  panel.hidden = true;
+  const content = panel.querySelector(".graph-details__content");
+  content.replaceChildren();
+
+  const title = document.createElement("h3");
+  title.textContent = module.label;
+  content.append(title);
+
+  const metadata = document.createElement("div");
+  metadata.className = "graph-details__metadata";
+  for (const text of [
+    `${module.fileCount} source files`,
+    `Languages: ${module.languages.join(", ") || "unknown"}`,
+  ]) {
+    const item = document.createElement("p");
+    item.textContent = text;
+    metadata.append(item);
+  }
+  content.append(metadata);
+
+  const filesSection = document.createElement("section");
+  filesSection.className = "graph-details__body";
+  const filesLabel = document.createElement("h4");
+  filesLabel.className = "graph-details__body-label";
+  filesLabel.textContent = `Files (${module.files.length})`;
+  const files = document.createElement("ul");
+  files.className = "graph-details__files";
+  for (const file of module.files) {
+    const item = document.createElement("li");
+    item.textContent = file;
+    files.append(item);
+  }
+  filesSection.append(filesLabel, files);
+  content.append(filesSection);
+
+  const dependencies = document.createElement("section");
+  dependencies.className = "graph-details__body";
+  const dependenciesLabel = document.createElement("h4");
+  dependenciesLabel.className = "graph-details__body-label";
+  dependenciesLabel.textContent = "Dependencies";
+  const dependencyList = document.createElement("ul");
+  dependencyList.className = "graph-details__files";
+  const dependencyItems = evidence.length
+    ? evidence
+    : ["No cross-module import evidence found."];
+  for (const text of dependencyItems) {
+    const item = document.createElement("li");
+    item.textContent = text;
+    dependencyList.append(item);
+  }
+  dependencies.append(dependenciesLabel, dependencyList);
+  content.append(dependencies);
+  showDetailsPanel(panel);
+}
+
+function showDetailsPanel(panel) {
   panel.hidden = false;
   panel.classList.remove("graph-details--entering");
   void panel.offsetWidth;
   panel.classList.add("graph-details--entering");
 }
 
+function renderCommitDetails(panel, commit, date) {
+  panel.hidden = true;
+  const content = panel.querySelector(".graph-details__content");
+  content.replaceChildren();
+
+  const title = document.createElement("h3");
+  title.textContent = commit.subject || "(no subject)";
+  content.append(title);
+
+  const identity = document.createElement("div");
+  identity.className = "graph-details__identity";
+  identity.append(createAuthorAvatar({
+    name: commit.author,
+    email: commit.authorEmail,
+    className: "author-avatar--detail",
+  }));
+  const author = document.createElement("div");
+  author.className = "graph-details__author";
+  const authorName = document.createElement("div");
+  authorName.className = "graph-details__author-name";
+  authorName.textContent = commit.author || "Unknown author";
+  const authorDate = document.createElement("div");
+  authorDate.className = "graph-details__author-date";
+  authorDate.textContent = date;
+  author.append(authorName, authorDate);
+  identity.append(author);
+  content.append(identity);
+
+  const metadata = document.createElement("div");
+  metadata.className = "graph-details__metadata";
+  const hash = document.createElement("p");
+  hash.textContent = commit.hash;
+  metadata.append(hash);
+
+  const branches = document.createElement("p");
+  const branchLabel = document.createElement("span");
+  branchLabel.className = "graph-details__section-label";
+  branchLabel.textContent = "Branches:";
+  branches.append(branchLabel, document.createTextNode(
+    commit.branches.length ? commit.branches.join(", ") : "none",
+  ));
+  metadata.append(branches);
+
+  const parents = document.createElement("p");
+  parents.className = "graph-details__parents";
+  const parentsLabel = document.createElement("span");
+  parentsLabel.className = "graph-details__section-label";
+  parentsLabel.textContent = "Parents:";
+  parents.append(parentsLabel);
+  if (!commit.parents.length) {
+    parents.append(document.createTextNode("none"));
+  } else {
+    commit.parents.forEach((parent, index) => {
+      if (index) parents.append(document.createTextNode(", "));
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "graph-details__parent-link";
+      button.textContent = parent.slice(0, 12);
+      button.title = `Select parent ${parent.slice(0, 12)}`;
+      button.addEventListener("click", () => {
+        void showCommitDetails(parent, { focus3d: true });
+      });
+      parents.append(button);
+    });
+  }
+  metadata.append(parents);
+  content.append(metadata);
+
+  const body = document.createElement("div");
+  body.className = "graph-details__body";
+  const bodyLabel = document.createElement("span");
+  bodyLabel.className = "graph-details__body-label";
+  bodyLabel.textContent = "Commit message";
+  const message = document.createElement("pre");
+  message.textContent = commit.message || "(no commit message)";
+  body.append(bodyLabel, message);
+  content.append(body);
+  showDetailsPanel(panel);
+}
+
 function showRepository(repository, summary) {
   currentRepository = repository;
   lastSyncedAt = summary.lastSyncedAt || summary.indexedAt || null;
+  insightsRequest?.abort();
+  insightsRequest = null;
+  insightsLoaded = false;
   graphState.id = repository.id;
   graphState.branch = "";
   graphState.defaultBranch = summary.defaultBranch;
@@ -550,6 +722,7 @@ function showRepository(repository, summary) {
     ? new Date(lastSyncedAt).toLocaleString()
     : "unknown";
   syncStatus.textContent = `Last synced: ${syncedDate}${summary.syncWarning ? ` · ${summary.syncWarning}` : ""}`;
+  rememberRepository(repository);
   refreshButton.disabled = false;
 
   formMessage.textContent = "";
@@ -557,11 +730,302 @@ function showRepository(repository, summary) {
   landing.hidden = true;
   siteHeader.hidden = true;
   dashboard.hidden = false;
+  dashboardLeft.hidden = false;
+  repositoryInsights.hidden = true;
   historyStatus.textContent = "Loading commit history…";
   dependencyStatus.textContent = "Loading module relationships…";
   void loadGraphPage(true);
   void loadModules();
 }
+
+const REPOSITORY_HISTORY_KEY = "gitxplain.recent-repositories.v1";
+const MAX_RECENT_REPOSITORIES = 10;
+
+function readRecentRepositories() {
+  const stored = window.localStorage.getItem(REPOSITORY_HISTORY_KEY);
+  if (stored === null) return [];
+  const entries = JSON.parse(stored);
+  if (!Array.isArray(entries)) {
+    throw new Error("Saved repository history has an invalid format.");
+  }
+  return entries.filter((entry) =>
+    entry
+    && typeof entry.id === "string"
+    && typeof entry.owner === "string"
+    && typeof entry.name === "string"
+    && typeof entry.url === "string"
+    && typeof entry.lastOpenedAt === "string"
+    && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/?$/.test(entry.url),
+  ).slice(0, MAX_RECENT_REPOSITORIES);
+}
+
+function rememberRepository(repository) {
+  try {
+    const recent = readRecentRepositories().filter((entry) => entry.id !== repository.id);
+    recent.unshift({
+      id: repository.id,
+      owner: repository.owner,
+      name: repository.name,
+      url: repository.url,
+      lastOpenedAt: new Date().toISOString(),
+    });
+    window.localStorage.setItem(
+      REPOSITORY_HISTORY_KEY,
+      JSON.stringify(recent.slice(0, MAX_RECENT_REPOSITORIES)),
+    );
+  } catch (error) {
+    syncStatus.textContent += " · Repository history could not be saved in this browser.";
+    console.error("Could not save repository history:", error.message);
+  }
+}
+
+function openRepositoryHistory(returnFocus = repositoryHistoryButton) {
+  repositoryHistoryReturnFocus = returnFocus;
+  repositoryHistoryList.replaceChildren();
+  repositoryHistoryStatus.textContent = "";
+  try {
+    const recent = readRecentRepositories();
+    if (recent.length === 0) {
+      repositoryHistoryStatus.textContent = "No previously loaded repositories are saved in this browser yet.";
+    }
+    for (const entry of recent) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "repository-history__item";
+      const name = document.createElement("span");
+      name.textContent = `${entry.owner}/${entry.name}`;
+      const opened = document.createElement("small");
+      opened.textContent = `Last opened ${new Date(entry.lastOpenedAt).toLocaleString()}`;
+      button.append(name, opened);
+      button.addEventListener("click", () => void reopenRepository(entry));
+      item.append(button);
+      repositoryHistoryList.append(item);
+    }
+  } catch (error) {
+    repositoryHistoryStatus.textContent = `Repository history could not be read: ${error.message}`;
+    console.error("Could not read repository history:", error.message);
+  }
+  if (!repositoryHistoryDialog.open) repositoryHistoryDialog.showModal();
+}
+
+async function reopenRepository(repository) {
+  repositoryHistoryDialog.close();
+  refreshButton.disabled = true;
+  syncStatus.textContent = `Loading ${repository.owner}/${repository.name}…`;
+  await requestRepositoryLoad(repository.url, {
+    onProgress: (progress) => {
+      syncStatus.textContent = progress.message;
+    },
+    onComplete: (complete) => showRepository(complete.repository, complete),
+    onError: (message) => {
+      syncStatus.textContent = `Could not reopen ${repository.owner}/${repository.name}: ${message}`;
+      refreshButton.disabled = false;
+    },
+  });
+}
+
+function renderInsightList(element, entries, toLabel) {
+  element.replaceChildren();
+  if (entries.length === 0) {
+    const item = document.createElement("li");
+    item.textContent = "No data available.";
+    element.append(item);
+    return;
+  }
+  for (const entry of entries) {
+    const item = document.createElement("li");
+    item.textContent = toLabel(entry);
+    element.append(item);
+  }
+}
+
+function renderContributionCalendar(result) {
+  const start = new Date(`${result.activityWindowStart}T00:00:00Z`);
+  const end = new Date(`${result.activityWindowEnd}T00:00:00Z`);
+  if (
+    Number.isNaN(start.getTime()) ||
+    Number.isNaN(end.getTime()) ||
+    start > end ||
+    start.getUTCDay() !== 0
+  ) {
+    throw new Error("The contribution calendar date range is invalid.");
+  }
+
+  const dayMilliseconds = 24 * 60 * 60 * 1000;
+  const dayCount = Math.floor((end.getTime() - start.getTime()) / dayMilliseconds) + 1;
+  const weekCount = Math.ceil(dayCount / 7);
+  const activityByDay = new Map(
+    result.dailyActivity.map(({ day, commitCount }) => [day, Number(commitCount)]),
+  );
+  const maxCommits = Math.max(0, ...activityByDay.values());
+  const totalCommits = [...activityByDay.values()].reduce((total, count) => total + count, 0);
+  insightsActivityTotal.textContent = `${totalCommits.toLocaleString()} commits in the past year`;
+  insightsActivity.replaceChildren();
+
+  const weekdayLabels = document.createElement("div");
+  weekdayLabels.className = "contribution-calendar__weekdays";
+  weekdayLabels.setAttribute("aria-hidden", "true");
+  for (const label of ["", "Mon", "", "Wed", "", "Fri", ""]) {
+    const weekday = document.createElement("span");
+    weekday.textContent = label;
+    weekdayLabels.append(weekday);
+  }
+
+  const calendarBody = document.createElement("div");
+  calendarBody.className = "contribution-calendar__body";
+  const months = document.createElement("div");
+  months.className = "contribution-calendar__months";
+  months.style.gridTemplateColumns =
+    `repeat(${weekCount}, var(--contribution-cell-size))`;
+  const weeks = document.createElement("div");
+  weeks.className = "contribution-calendar__weeks";
+  weeks.setAttribute("role", "rowgroup");
+  for (let weekIndex = 0; weekIndex < weekCount; weekIndex += 1) {
+    const week = document.createElement("div");
+    week.className = "contribution-calendar__week";
+    week.setAttribute("role", "row");
+    weeks.append(week);
+  }
+
+  for (let index = 0; index < dayCount; index += 1) {
+    const date = new Date(start.getTime() + index * dayMilliseconds);
+    const day = date.toISOString().slice(0, 10);
+    const count = activityByDay.get(day) || 0;
+    const level = count === 0 ? 0 : Math.max(1, Math.ceil((count / maxCommits) * 4));
+    const cell = document.createElement("span");
+    cell.className = `contribution-calendar__day contribution-calendar__day--level-${level}`;
+    cell.setAttribute("role", "gridcell");
+    const dateLabel = date.toLocaleDateString(undefined, {
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+    cell.setAttribute("aria-label", `${count} commits on ${dateLabel}`);
+    cell.title = `${count} commits on ${dateLabel}`;
+    weeks.children[Math.floor(index / 7)].append(cell);
+
+    if (index === 0 || date.getUTCDate() === 1) {
+      const month = document.createElement("span");
+      month.className = "contribution-calendar__month";
+      month.textContent = date.toLocaleDateString(undefined, {
+        month: "short",
+        timeZone: "UTC",
+      });
+      month.style.gridColumn = `${Math.floor(index / 7) + 1}`;
+      months.append(month);
+    }
+  }
+
+  calendarBody.append(months, weeks);
+  insightsActivity.append(weekdayLabels, calendarBody);
+}
+
+function renderRepositoryInsights(repository, result) {
+  const { summary } = result;
+  insightsTitle.textContent = `${repository.owner}/${repository.name}`;
+  insightsDescription.textContent =
+    `Repository insights · ${summary.totalCommits.toLocaleString()} indexed commits`;
+  insightsMetrics.replaceChildren();
+  const metrics = [
+    ["Contributors", summary.contributorCount],
+    ["Branches", summary.branchCount],
+    ["Source modules", summary.moduleCount],
+    ["Source files", summary.sourceFileCount],
+    ["Dependencies", summary.dependencyCount],
+    ["Active months", summary.activeMonthCount],
+  ];
+  for (const [label, value] of metrics) {
+    const card = document.createElement("article");
+    card.className = "insights-metric";
+    const metric = document.createElement("strong");
+    metric.textContent = Number(value).toLocaleString();
+    const caption = document.createElement("span");
+    caption.textContent = label;
+    card.append(metric, caption);
+    insightsMetrics.append(card);
+  }
+
+  renderContributionCalendar(result);
+  renderInsightList(
+    insightsContributors,
+    result.contributors,
+    (contributor) => `${contributor.name} · ${contributor.commitCount} commits`,
+  );
+  renderInsightList(
+    insightsBranches,
+    result.branches,
+    (branch) => `${branch.name} · ${branch.commitCount} commits`,
+  );
+  renderInsightList(
+    insightsModules,
+    result.modules.slice(0, 8),
+    (module) => `${module.label} · ${module.fileCount} files`,
+  );
+  renderInsightList(
+    insightsLanguages,
+    result.languageModules,
+    (language) => `${language.name} · ${language.moduleCount} modules`,
+  );
+}
+
+async function loadRepositoryInsights() {
+  if (!currentRepository || insightsLoaded || insightsRequest) return;
+  const repository = currentRepository;
+  const controller = new AbortController();
+  insightsRequest = controller;
+  insightsStatus.textContent = "Loading repository insights…";
+  try {
+    const response = await fetch(
+      `/api/repos/${encodeURIComponent(repository.id)}/insights`,
+      { signal: controller.signal },
+    );
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not load repository insights.");
+    if (controller !== insightsRequest || currentRepository?.id !== repository.id) return;
+    renderRepositoryInsights(repository, result);
+    insightsStatus.textContent = "";
+    insightsLoaded = true;
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      insightsStatus.textContent = `Repository insights could not be loaded: ${error.message}`;
+    }
+  } finally {
+    if (controller === insightsRequest) insightsRequest = null;
+  }
+}
+
+function showRepositoryInsights() {
+  if (!currentRepository) return;
+  dashboardLeft.hidden = true;
+  repositoryInsights.hidden = false;
+  repositoryInsightsButton.setAttribute("aria-pressed", "true");
+  void loadRepositoryInsights();
+}
+
+function showRepositoryVisualizations() {
+  repositoryInsights.hidden = true;
+  dashboardLeft.hidden = false;
+  repositoryInsightsButton.setAttribute("aria-pressed", "false");
+  requestAnimationFrame(() => {
+    if (cy) cy.resize();
+    if (graphState.viewMode === "3d") commitExplorer3d.resize();
+  });
+}
+
+repositoryHistoryButton.addEventListener("click", () => openRepositoryHistory());
+repositoryHistoryClose.addEventListener("click", () => repositoryHistoryDialog.close());
+repositoryHistoryDialog.addEventListener("close", () => {
+  repositoryHistoryReturnFocus?.focus();
+  repositoryHistoryReturnFocus = null;
+});
+repositoryHistoryDialog.addEventListener("click", (event) => {
+  if (event.target === repositoryHistoryDialog) repositoryHistoryDialog.close();
+});
+repositoryInsightsButton.addEventListener("click", showRepositoryInsights);
+returnToVisualizationsButton.addEventListener("click", showRepositoryVisualizations);
 
 async function requestRepositoryLoad(url, { onProgress, onComplete, onError }) {
   try {
@@ -668,7 +1132,8 @@ function renderCommitGraph(centerBranch = false) {
   const graphColumnWidth = (maxLane + 1) * laneGap;
   const firstX = 24;
   const hashX = firstX + graphColumnWidth + 8;
-  const subjectX = hashX + 56;
+  const authorAvatarX = hashX + 56;
+  const subjectX = authorAvatarX + 32;
   const rowHeight = 30;
   const scale = commitZoomScales[graphState.zoomIndex];
   const firstY = Math.max(18, commitGraph.clientHeight / (2 * scale));
@@ -726,6 +1191,22 @@ function renderCommitGraph(centerBranch = false) {
     const title = svgElement("title");
     title.textContent = `${commit.subject || "(no subject)"} · ${commit.hash.slice(0, 12)}`;
     node.append(title);
+    const avatarObject = svgElement("foreignObject", {
+      x: authorAvatarX,
+      y: y - 11,
+      width: 22,
+      height: 22,
+      "aria-hidden": "true",
+    });
+    const avatarContainer = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    avatarContainer.className = "commit-list-avatar-container";
+    avatarContainer.append(createAuthorAvatar({
+      name: commit.author,
+      email: commit.authorEmail,
+      className: "author-avatar--commit",
+    }));
+    avatarObject.append(avatarContainer);
+    node.append(avatarObject);
     node.append(svgElement("circle", {
       class: "commit-node__dot",
       cx: x,
@@ -923,32 +1404,7 @@ async function showCommitDetails(hash, { focus3d = graphState.viewMode === "3d" 
     const commit = await response.json();
     if (!response.ok) throw new Error(commit.error || "Could not load commit details.");
     const date = new Date(commit.committedAt * 1000).toLocaleString();
-    const metadata = [
-      commit.hash,
-      `${commit.author || "Unknown author"} · ${date}`,
-      `Branches: ${commit.branches.length ? commit.branches.join(", ") : "none"}`,
-    ];
-    setDetails(panel, commit.subject || "(no subject)", metadata, commit.message);
-    const parentsRow = document.createElement("p");
-    parentsRow.className = "graph-details__parents";
-    parentsRow.append("Parents: ");
-    if (!commit.parents.length) {
-      parentsRow.append("none");
-    } else {
-      commit.parents.forEach((parent, index) => {
-        if (index) parentsRow.append(", ");
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "graph-details__parent-link";
-        button.textContent = parent.slice(0, 12);
-        button.title = `Select parent ${parent.slice(0, 12)}`;
-        button.addEventListener("click", () => {
-          void showCommitDetails(parent, { focus3d: true });
-        });
-        parentsRow.append(button);
-      });
-    }
-    panel.querySelector(".graph-details__content")?.append(parentsRow);
+    renderCommitDetails(panel, commit, date);
   } catch (error) {
     setDetails(panel, "Commit details unavailable", [error.message], "");
   }
@@ -985,6 +1441,7 @@ async function loadModules() {
       ...result.modules.map((module) => ({
         data: {
           id: module.id,
+          type: "module",
           label: module.label,
           fileCount: module.fileCount,
           languages: module.languages.join(", "),
@@ -1021,6 +1478,31 @@ async function loadModules() {
             "text-max-width": 120,
             "text-valign": "center",
             "text-halign": "center",
+          },
+        },
+        {
+          selector: "node[type = 'module'].expanded",
+          style: {
+            shape: "round-rectangle",
+            "background-color": "#fffaf7",
+            "background-opacity": 0.82,
+            "border-color": "#fa4b2b",
+            "text-valign": "top",
+            "text-margin-y": 8,
+            padding: 14,
+          },
+        },
+        {
+          selector: "node[type = 'file']",
+          style: {
+            width: 180,
+            height: 34,
+            padding: 4,
+            "background-color": "#ffffff",
+            "border-color": "#d9c9c1",
+            "border-width": 1,
+            "font-size": 9,
+            "text-max-width": 168,
           },
         },
         {
@@ -1064,9 +1546,17 @@ async function loadModules() {
       dependencyBaseZoom = cy.zoom();
     });
     cy.on("tap", "node", (event) => {
-      const moduleId = event.target.id();
+      const selectedNode = event.target;
+      if (selectedNode.data("type") !== "module") {
+        dependencyStatus.textContent = selectedNode.data("label");
+        return;
+      }
+      const moduleId = selectedNode.id();
       moduleFilter.value = moduleId;
       void showModuleDetails(moduleId);
+    });
+    cy.on("tap", (event) => {
+      if (event.target === cy) collapseModuleFiles();
     });
   } catch (error) {
     dependencyStatus.textContent = `Module relationships could not be loaded: ${error.message}`;
@@ -1075,31 +1565,114 @@ async function loadModules() {
 
 async function showModuleDetails(moduleId) {
   const panel = document.querySelector("#module-details");
+  const repositoryId = graphState.id;
   selectedModuleId = moduleId;
   try {
     const response = await fetch(
-      `/api/repos/${encodeURIComponent(graphState.id)}/modules/${encodeURIComponent(moduleId)}`,
+      `/api/repos/${encodeURIComponent(repositoryId)}/modules/${encodeURIComponent(moduleId)}`,
     );
     const module = await response.json();
     if (!response.ok) throw new Error(module.error || "Could not load module details.");
+    if (selectedModuleId !== moduleId || graphState.id !== repositoryId) return;
+    expandModuleFiles(module.id, module.files);
     const evidence = module.dependencies.map((edge) => {
       const direction = edge.source === module.id ? "depends on" : "is imported by";
       const related = edge.source === module.id ? edge.target : edge.source;
       return `${direction} ${related}: ${edge.viaFiles.join(", ")}`;
     });
-    setDetails(
-      panel,
-      module.label,
-      [
-        `${module.fileCount} source files`,
-        `Languages: ${module.languages.join(", ") || "unknown"}`,
-        ...(evidence.length ? evidence : ["No cross-module import evidence found."]),
-      ],
-      "",
-    );
+    renderModuleDetails(panel, module, evidence);
   } catch (error) {
+    if (selectedModuleId !== moduleId || graphState.id !== repositoryId) return;
     setDetails(panel, "Module details unavailable", [error.message], "");
   }
+}
+
+function expandModuleFiles(moduleId, files) {
+  if (!cy) return;
+  const moduleNode = cy.getElementById(moduleId);
+  if (!moduleNode.length) return;
+  const otherFiles = cy.nodes().filter((node) =>
+    node.data("type") === "file" && node.data("moduleId") !== moduleId,
+  );
+  const otherModuleIds = new Set(otherFiles.map((node) => node.data("moduleId")));
+  for (const otherModuleId of otherModuleIds) {
+    cy.getElementById(otherModuleId).removeClass("expanded");
+  }
+  otherFiles.remove();
+  const existingFiles = cy.nodes().filter((node) =>
+    node.data("type") === "file" && node.data("moduleId") === moduleId,
+  );
+  const existingPaths = existingFiles.map((node) => node.data("label"));
+  if (
+    existingPaths.length === files.length &&
+    existingPaths.every((file, index) => file === files[index])
+  ) {
+    return;
+  }
+  existingFiles.remove();
+  moduleNode.addClass("expanded");
+  const modulePosition = moduleNode.position();
+  const columns = Math.min(3, Math.max(1, Math.ceil(Math.sqrt(files.length))));
+  const fileWidth = 180;
+  const fileHeight = 34;
+  const columnGap = 12;
+  const rowGap = 8;
+  cy.add(files.map((file, index) => ({
+    data: {
+      id: `module-file-${nextModuleFileNodeId++}`,
+      parent: moduleId,
+      type: "file",
+      moduleId,
+      label: file,
+    },
+    position: {
+      x: modulePosition.x +
+        ((index % columns) - (columns - 1) / 2) * (fileWidth + columnGap),
+      y: modulePosition.y + 48 +
+        Math.floor(index / columns) * (fileHeight + rowGap),
+    },
+  })));
+  cy.fit(moduleNode, 32);
+  dependencyBaseZoom = cy.zoom();
+}
+
+function collapseModuleFiles() {
+  if (!cy) return;
+  const fileNodes = cy.nodes().filter((node) => node.data("type") === "file");
+  const expandedModuleIds = new Set(fileNodes.map((node) => node.data("moduleId")));
+  for (const moduleId of expandedModuleIds) {
+    cy.getElementById(moduleId).removeClass("expanded");
+  }
+  fileNodes.remove();
+  selectedModuleId = null;
+  moduleFilter.value = "";
+  cy.nodes().unselect();
+  document.querySelector("#module-details").hidden = true;
+  dependencyStatus.textContent =
+    `${cy.nodes().length} modules · ${cy.edges().length} dependency relationships`;
+  if (expandedModuleIds.size) runDependencyLayout();
+}
+
+function runDependencyLayout() {
+  if (!cy) return;
+  const graph = cy;
+  const layout = graph.layout({
+    name: graph.nodes().length > 100
+      ? "grid"
+      : graph.edges().length === 0
+        ? "circle"
+        : "cose",
+    animate: false,
+    padding: 32,
+    nodeRepulsion: 6000,
+    idealEdgeLength: 100,
+  });
+  layout.one("layoutstop", () => {
+    if (cy !== graph) return;
+    graph.fit(undefined, 32);
+    dependencyBaseZoom = graph.zoom();
+  });
+  layout.run();
 }
 
 moduleFilter.addEventListener("change", () => {

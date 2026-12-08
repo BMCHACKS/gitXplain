@@ -43,9 +43,12 @@
     <nav class="menu-panel" id="site-menu" aria-label="Main menu" hidden>
       <div class="menu-panel__content">
         <button class="menu-panel__close" type="button" aria-label="Close menu">×</button>
-        <p class="menu-panel__eyebrow">gitXplain</p>
+        <!-- <p class="menu-panel__eyebrow">gitXplain</p> -->
         <a class="menu-panel__link" href="./">Home</a>
-        <p class="menu-panel__note">Understand a repository, one commit at a time.</p>
+        <button class="menu-panel__link menu-panel__action" id="menu-view-repository-history" type="button">
+          View History
+        </button>
+        <!-- <p class="menu-panel__note">Understand a repository, one commit at a time.</p> -->
       </div>
     </nav>
 
@@ -90,6 +93,11 @@
         <a class="dashboard__brand" href="./" aria-label="Return to the GitXplain home page">
           <img src="assets/main_logo_white.png" alt="gitXplain">
         </a>
+        <nav class="dashboard__links" aria-label="Main navigation">
+          <a href="./">Home</a>
+          <button type="button" id="view-repository-history">View History</button>
+          <button type="button" id="view-repository-insights" aria-pressed="false">Current Repository's Insight</button>
+        </nav>
         <div class="dashboard__sync">
           <p id="sync-status" role="status" aria-live="polite"></p>
           <button id="refresh-repository" type="button">Refresh</button>
@@ -167,6 +175,57 @@
         </article>
       </section>
 
+      <section class="dashboard__insights" id="repository-insights" aria-label="Current repository insights" hidden>
+        <header class="insights-page__header">
+          <button class="insights-page__back" id="return-to-visualizations" type="button">Back to repository graphs</button>
+          <p class="insights-page__eyebrow">Current repository</p>
+          <h1 id="insights-title">Repository insights</h1>
+          <p id="insights-description">Git-derived activity and source structure.</p>
+        </header>
+        <p class="insights-page__status" id="insights-status" role="status" aria-live="polite"></p>
+        <div class="insights-metrics" id="insights-metrics"></div>
+        <div class="insights-grid">
+          <article class="insight-card insight-card--activity">
+            <h2>Commit activity</h2>
+            <p class="insight-card__note">Daily contributions over the past year.</p>
+            <p class="contribution-calendar__total" id="insights-activity-total"></p>
+            <div class="contribution-calendar__scroll">
+              <div
+                class="contribution-calendar"
+                id="insights-activity"
+                role="grid"
+                aria-label="Daily commit contribution calendar"
+              ></div>
+            </div>
+            <div class="contribution-calendar__legend" aria-label="Commit activity levels">
+              <span>Less</span>
+              <span class="contribution-calendar__day contribution-calendar__day--level-0" aria-hidden="true"></span>
+              <span class="contribution-calendar__day contribution-calendar__day--level-1" aria-hidden="true"></span>
+              <span class="contribution-calendar__day contribution-calendar__day--level-2" aria-hidden="true"></span>
+              <span class="contribution-calendar__day contribution-calendar__day--level-3" aria-hidden="true"></span>
+              <span class="contribution-calendar__day contribution-calendar__day--level-4" aria-hidden="true"></span>
+              <span>More</span>
+            </div>
+          </article>
+          <article class="insight-card">
+            <h2>Top contributors</h2>
+            <ol class="insight-list" id="insights-contributors"></ol>
+          </article>
+          <article class="insight-card">
+            <h2>Branches</h2>
+            <ol class="insight-list" id="insights-branches"></ol>
+          </article>
+          <article class="insight-card">
+            <h2>Largest modules</h2>
+            <ol class="insight-list" id="insights-modules"></ol>
+          </article>
+          <article class="insight-card">
+            <h2>Languages detected</h2>
+            <ol class="insight-list" id="insights-languages"></ol>
+          </article>
+        </div>
+      </section>
+
       <aside class="chat" aria-label="Repository chat">
         <div class="chat__messages" id="chat-messages" aria-live="polite">
           <div class="chat__bubble chat__bubble--ai">
@@ -188,5 +247,16 @@
       </aside>
 
     </main>
+    <dialog class="repository-history" id="repository-history" aria-labelledby="repository-history-title">
+      <header class="repository-history__header">
+        <div>
+          <p class="insights-page__eyebrow">Saved in this browser</p>
+          <h2 id="repository-history-title">Previous repositories</h2>
+        </div>
+        <button type="button" id="close-repository-history" aria-label="Close repository history">×</button>
+      </header>
+      <p class="repository-history__status" id="repository-history-status" role="status" aria-live="polite"></p>
+      <ul class="repository-history__list" id="repository-history-list"></ul>
+    </dialog>
   </body>
 </html>

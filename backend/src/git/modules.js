@@ -41,6 +41,22 @@ function eligibleSourcePaths(filePaths) {
   });
 }
 
+export async function listModuleFiles(repositoryPath, commitHash, moduleId, configPath) {
+  const tree = await runGit([
+    `--git-dir=${repositoryPath}`,
+    "ls-tree",
+    "-r",
+    "-z",
+    "--name-only",
+    commitHash,
+  ], { configPath });
+  const eligiblePaths = eligibleSourcePaths(tree.stdout.split("\0").filter(Boolean));
+  const wrapper = moduleWrapper(eligiblePaths);
+  return eligiblePaths
+    .filter((filePath) => moduleForPath(filePath, wrapper) === moduleId)
+    .sort();
+}
+
 function moduleWrapper(eligiblePaths) {
   const rootDirectories = new Set(
     eligiblePaths
