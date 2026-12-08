@@ -125,6 +125,7 @@ test("buildChatContext dynamically retrieves commit diffs, module dependencies, 
       selection: { commitHash: headHash },
     });
     assert.match(commitContext, new RegExp(headHash.slice(0, 7)));
+    assert.match(commitContext, /Branches: main/);
     assert.match(commitContext, /auth\/token\.js/);
     assert.match(commitContext, /verifyToken/);
 
@@ -138,8 +139,9 @@ test("buildChatContext dynamically retrieves commit diffs, module dependencies, 
     assert.match(keywordContext, /token\.startsWith\('gx_'\)/);
 
     const prompt = buildSystemPrompt(keywordContext);
+    assert.match(prompt, /Commit info/);
     assert.match(prompt, /Cite exact short commit hashes/);
-    assert.match(prompt, /explicitly say what is missing/);
+    assert.match(prompt, /explicitly state what is missing/);
 
     database.close();
   } finally {

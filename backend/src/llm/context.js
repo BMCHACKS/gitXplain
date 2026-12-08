@@ -60,6 +60,7 @@ async function readCommitDiff(repositoryPath, configPath, hash) {
       "--stat",
       "--patch",
       "--unified=3",
+      "--date=iso-strict",
       "--no-color",
       hash,
     ], { configPath });
@@ -67,6 +68,21 @@ async function readCommitDiff(repositoryPath, configPath, hash) {
   } catch {
     return null;
   }
+}
+
+function getCommitBranches(database, repositoryId, hash) {
+  return database.prepare(`
+    SELECT branch_name AS name
+    FROM commit_branches
+    WHERE repository_id = ? AND commit_hash = ?
+    ORDER BY branch_name
+  `).all(repositoryId, hash).map((row) => row.name);
+}
+
+function formatCommitHeader(commit, branches, { selected = false, label = "Commit" } = {}) {
+  const date = new Date(commit.committedAt * 1000).toISOString();
+  const prefix = selected ? `Selected ${label}` : label;
+  return `[${prefix} ${commit.hash} | Date: ${date} | Author: ${commit.author || "unknown"} | Branches: ${branches.length ? branches.join(", ") : "none"} | Subject: ${commit.subject}]`;
 }
 
 async function readRangeDiff(repositoryPath, configPath, fromHash, toHash) {
@@ -230,12 +246,23 @@ export function trimConversationHistory(history) {
 
 export function buildSystemPrompt(contextText) {
   return [
-    "You are GitXplain, an AI assistant that explains a GitHub repository using retrieved repository evidence.",
-    "Rules:",
-    "1. Ground every answer in the retrieved repository context (commit hashes, authors, subjects, diffs, module dependencies, and file snippets).",
-    "2. Cite exact short commit hashes (7+ chars) and exact file paths when referencing changes or code.",
-    "3. If the retrieved context does not contain enough information to answer confidently, explicitly say what is missing rather than guessing or inventing details.",
-    "4. Keep answers clear, concise, and directly focused on the user's question.",
+    "You are GitXplain, a technical assistant that helps developers understand unfamiliar GitHub repositories using retrieved Git and codebase evidence.",
+    "",
+    "Grounding & Accuracy Rules:",
+    "- Base every statement strictly on the retrieved repository context and conversation history.",
+    "- Never invent motivations, design intent, runtime side effects, or broader technical implications that are not directly supported by the commit message, diff, dependencies, or source snippets.",
+    "- Cite exact short commit hashes (7+ chars) and exact file paths for every claim.",
+    "- If the retrieved context does not contain enough information to answer part or all of the question, explicitly state what is missing or cannot be established from the repository data.",
+    "",
+    "Response Structure (adapt to the question):",
+    "- For commit-related or change-focused questions, structure your explanation clearly with:",
+    "  1. **Commit info**: message, hash, author, date, and branch(es).",
+    "  2. **What changed**: a clear technical summary of the actual modifications.",
+    "  3. **Files affected**: each relevant file and what changed in it.",
+    "  4. **Impact**: implications of the changes *only* when supported by the diff, callers, or module dependencies in the context (otherwise omit or state that impact cannot be determined from the retrieved data).",
+    "  5. **Evidence**: the exact commit hashes and file paths supporting the explanation.",
+    "- For architecture, module, or code-flow questions, explain the relevant components, imports, and control/data flow directly with file paths and symbols.",
+    "- For brief or follow-up questions, respond concisely without forcing unnecessary sections.",
     "",
     "--- REPOSITORY CONTEXT ---",
     contextText,
@@ -311,8 +338,9 @@ export async function buildChatContext({
     const diff = await readCommitDiff(repositoryPath, configPath, commit.hash);
     if (diff) {
       const isSelected = selection?.commitHash && commit.hash.startsWith(selection.commitHash.toLowerCase());
+      const commitBranches = getCommitBranches(database, repository.id, commit.hash);
       commitDiffBlocks.push(
-        `[${isSelected ? "Selected " : ""}Commit ${commit.hash.slice(0, 7)} by ${commit.author}: ${commit.subject}]\n${diff}`,
+        `${formatCommitHeader(commit, commitBranches, { selected: isSelected })}\n${diff}`,
       );
     }
   }
@@ -340,8 +368,9 @@ export async function buildChatContext({
     for (const commit of matchedCommits.slice(0, 2)) {
       const diff = await readCommitDiff(repositoryPath, configPath, commit.hash);
       if (diff) {
+        const commitBranches = getCommitBranches(database, repository.id, commit.hash);
         commitDiffBlocks.push(
-          `[Matched Commit ${commit.hash.slice(0, 7)} by ${commit.author}: ${commit.subject}]\n${diff}`,
+          `${formatCommitHeader(commit, commitBranches, { label: "Matched Commit" })}\n${diff}`,
         );
       }
     }

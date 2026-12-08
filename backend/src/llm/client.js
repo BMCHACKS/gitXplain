@@ -26,7 +26,7 @@ export async function callLlm({
   messages,
   model,
   temperature = 0.2,
-  maxTokens = 1024,
+  maxTokens = 1400,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   fetchImpl = fetch,
   config: configOverrides,
