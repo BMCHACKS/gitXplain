@@ -51,6 +51,31 @@ test("callLlm handles success, model override, and error statuses", async () => 
   );
 });
 
+test("callLlm falls back to next API key when rate-limited", async () => {
+  const seenAuth = [];
+  const result = await callLlm({
+    messages: [{ role: "user", content: "Hello" }],
+    config: {
+      baseUrl: "https://api.groq.com/openai/v1",
+      apiKey: "key-1, key-2",
+      model: "m",
+    },
+    fetchImpl: async (_url, init) => {
+      seenAuth.push(init.headers.Authorization);
+      if (init.headers.Authorization === "Bearer key-1") {
+        return new Response(JSON.stringify({ error: "rate limit" }), { status: 429 });
+      }
+      return new Response(JSON.stringify({
+        model: "m",
+        choices: [{ message: { content: "Fallback succeeded." } }],
+      }), { status: 200 });
+    },
+  });
+
+  assert.deepEqual(seenAuth, ["Bearer key-1", "Bearer key-2"]);
+  assert.equal(result.content, "Fallback succeeded.");
+});
+
 test("trimConversationHistory sanitizes roles and enforces sliding window", () => {
   const history = [
     { role: "system", content: "ignore me" },
